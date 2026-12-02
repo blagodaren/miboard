@@ -24,6 +24,7 @@ export const ru: Record<keyof typeof en, Message> = {
   'stability.noResults': 'Запусти серию, чтобы сравнить десять замеров одной ноды',
   'providers.title': 'Провайдеры прокси',
   'providers.tabGroups': 'Группы',
+  'providers.tabSelectors': 'Селекторы',
   'providers.tabProviders': 'Провайдеры',
   'providers.navLabel': 'Раздел прокси',
   'providers.count': { one: '{count} провайдер', few: '{count} провайдера', many: '{count} провайдеров', other: '{count} провайдера' },

@@ -37,8 +37,11 @@
   import IconInfo from '@lucide/svelte/icons/info'
 
   const SELECTABLE = SELECTABLE_PROXY_TYPES
-  type ProxyTab = 'groups' | 'providers'
-  const tabFromHash = (): ProxyTab => new URLSearchParams(location.hash.split('?')[1] ?? '').get('tab') === 'providers' ? 'providers' : 'groups'
+  type ProxyTab = 'groups' | 'selectors' | 'providers'
+  const tabFromHash = (): ProxyTab => {
+    const value = new URLSearchParams(location.hash.split('?')[1] ?? '').get('tab')
+    return value === 'providers' || value === 'selectors' ? value : 'groups'
+  }
   let tab = $state<ProxyTab>(tabFromHash())
   const backend = { ...core.backend }
   let active = true
@@ -282,11 +285,11 @@
   }
 
   function changeTab(next: string) {
-    if (next !== 'groups' && next !== 'providers') return
+    if (next !== 'groups' && next !== 'selectors' && next !== 'providers') return
     setTab(next)
     const params = new URLSearchParams(location.hash.split('?')[1] ?? '')
-    if (next === 'providers') params.set('tab', 'providers')
-    else params.delete('tab')
+    if (next === 'groups') params.delete('tab')
+    else params.set('tab', next)
     const query = params.toString()
     const hash = `#/proxies${query ? `?${query}` : ''}`
     if (location.hash !== hash) location.hash = hash
@@ -312,7 +315,7 @@
   })
 
   // Порядок групп — как в GLOBAL, то есть как в конфиге
-  const groups = $derived.by(() => {
+  const allGroups = $derived.by(() => {
     const all = Object.values(proxies).filter((p) => p.all && (showHidden || !p.hidden))
     const order = proxies.GLOBAL?.all ?? []
     const idx = (n: string) => {
@@ -323,6 +326,8 @@
     if (core.configs?.mode === 'global' && proxies.GLOBAL) list.unshift(proxies.GLOBAL)
     return list
   })
+  const selectorGroups = $derived(allGroups.filter((g) => g.type === 'Selector'))
+  const groups = $derived(tab === 'selectors' ? selectorGroups : allGroups)
 
   const nodeMetadata = (name: string) => catalog.lookup(name)
   const protocol = (name: string) => catalog.ambiguous(name) ? t('proxyTest.ambiguousShort') : nodeMetadata(name)?.type || t('proxies.protocolUnknown')
@@ -608,7 +613,7 @@
   const delayStatusId = (group: string, name: string) => `proxy-delay-status-${encodeURIComponent(JSON.stringify([group, name]))}`
 </script>
 
-<PageHeader title={t('proxies.title')} meta={tab === 'groups' ? t('proxies.groups', { count: groups.length }) : t('providers.count', { count: providerCount })} />
+<PageHeader title={t('proxies.title')} meta={tab !== 'providers' ? t('proxies.groups', { count: groups.length }) : t('providers.count', { count: providerCount })} />
 
 <div class="tool-row">
 <ProxyScenes {backend} disabled={stabilityBusy || providersBusy || sitesBusy || selectionBusy || nodesSelecting || loading || metadataLoading || groupsTesting || nodesTesting || !!batch?.running}
@@ -618,17 +623,7 @@
   onrunning={value => sitesBusy = value} oncomplete={() => { if (currentBackend()) void load() }} />
 </div>
 
-<Tabs.Root value={tab} onValueChange={changeTab} loop>
-  <Tabs.List aria-label={t('providers.navLabel')} class="mb-5 flex gap-1 border-b border-line">
-    <Tabs.Trigger value="groups" class="flex min-h-11 items-center gap-2 border-b-2 border-transparent px-4 text-[13px] text-fg-2 transition-colors hover:text-fg data-[state=active]:border-accent-ink data-[state=active]:font-medium data-[state=active]:text-fg">
-      {t('providers.tabGroups')}<span class="num font-mono text-xs text-fg-3" aria-hidden="true">{count(groups.length)}</span>
-    </Tabs.Trigger>
-    <Tabs.Trigger value="providers" class="flex min-h-11 items-center gap-2 border-b-2 border-transparent px-4 text-[13px] text-fg-2 transition-colors hover:text-fg data-[state=active]:border-accent-ink data-[state=active]:font-medium data-[state=active]:text-fg">
-      {t('providers.tabProviders')}<span class="num font-mono text-xs text-fg-3" aria-hidden="true">{metadataLoading && !providerCount ? '…' : count(providerCount)}</span>
-    </Tabs.Trigger>
-  </Tabs.List>
-  <Tabs.Content value="groups">
-
+{#snippet groupsView()}
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
 <p class="text-xs text-fg-3" title={t('proxies.sortProviderHint')}>
   {t(delaySettings.value.mode === 'core' ? 'latency.modeCore' : 'latency.modePanel')}
@@ -807,11 +802,25 @@
         </section>
       {/if}
     {:else}
-      <p class="text-fg-3">{t('proxies.noGroups')}</p>
+      <p class="text-fg-3">{t(tab === 'selectors' ? 'proxies.noSelectors' : 'proxies.noGroups')}</p>
     {/each}
   </div>
 {/if}
-  </Tabs.Content>
+{/snippet}
+<Tabs.Root value={tab} onValueChange={changeTab} loop>
+  <Tabs.List aria-label={t('providers.navLabel')} class="mb-5 flex gap-1 overflow-x-auto border-b border-line">
+    <Tabs.Trigger value="groups" class="flex min-h-11 items-center gap-2 border-b-2 border-transparent px-4 text-[13px] text-fg-2 transition-colors hover:text-fg data-[state=active]:border-accent-ink data-[state=active]:font-medium data-[state=active]:text-fg">
+      {t('providers.tabGroups')}<span class="num font-mono text-xs text-fg-3" aria-hidden="true">{count(allGroups.length)}</span>
+    </Tabs.Trigger>
+    <Tabs.Trigger value="selectors" class="flex min-h-11 items-center gap-2 border-b-2 border-transparent px-4 text-[13px] text-fg-2 transition-colors hover:text-fg data-[state=active]:border-accent-ink data-[state=active]:font-medium data-[state=active]:text-fg">
+      {t('providers.tabSelectors')}<span class="num font-mono text-xs text-fg-3" aria-hidden="true">{count(selectorGroups.length)}</span>
+    </Tabs.Trigger>
+    <Tabs.Trigger value="providers" class="flex min-h-11 items-center gap-2 border-b-2 border-transparent px-4 text-[13px] text-fg-2 transition-colors hover:text-fg data-[state=active]:border-accent-ink data-[state=active]:font-medium data-[state=active]:text-fg">
+      {t('providers.tabProviders')}<span class="num font-mono text-xs text-fg-3" aria-hidden="true">{metadataLoading && !providerCount ? '…' : count(providerCount)}</span>
+    </Tabs.Trigger>
+  </Tabs.List>
+  <Tabs.Content value="groups">{@render groupsView()}</Tabs.Content>
+  <Tabs.Content value="selectors">{#if tab === 'selectors'}{@render groupsView()}{/if}</Tabs.Content>
   <Tabs.Content value="providers">
     {#if tab === 'providers'}
       <ProxyProviders {backend} providers={proxyProviders} loadError={providerError} loading={metadataLoading}

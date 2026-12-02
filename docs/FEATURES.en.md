@@ -176,7 +176,7 @@ Tests: `npm run test:devices`; with Vite running, `npm run test:devices:ui`.
 
 ## Proxies and providers
 
-`#/proxies` has **Groups** and **Providers** tabs. `#/proxies?tab=providers` opens providers directly; navigation preserves filters and open groups and supports browser history.
+`#/proxies` has **Groups**, **Selectors** and **Providers** tabs. **Selectors** lists only `Selector`-type groups with the same search, sorting, latency tests and node selection as **Groups**. `#/proxies?tab=selectors` and `#/proxies?tab=providers` open a tab directly; navigation preserves filters and open groups and supports browser history.
 
 **Show hidden groups** includes groups marked `hidden` by the core. The dashboard remembers your choice. When you follow a link to a hidden group, turn this option on to open it.
 

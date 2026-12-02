@@ -23,6 +23,7 @@ export const en = {
   'stability.noResults': 'Start a series to compare ten measurements of the same node',
   'providers.title': 'Proxy providers',
   'providers.tabGroups': 'Groups',
+  'providers.tabSelectors': 'Selectors',
   'providers.tabProviders': 'Providers',
   'providers.navLabel': 'Proxy view',
   'providers.count': { one: '{count} provider', other: '{count} providers' },

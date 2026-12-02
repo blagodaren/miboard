@@ -14,6 +14,7 @@ export const en = {
   'proxies.latency': 'Latency',
   'proxies.automaticSelection': 'The {type} group selects a node automatically',
   'proxies.noGroups': 'No proxy groups in the configuration',
+  'proxies.noSelectors': 'No Selector groups in the configuration',
   'proxies.protocol': 'Protocol / group type',
   'proxies.protocolUnknown': 'Unknown protocol',
   'proxies.sortLabel': 'Order',

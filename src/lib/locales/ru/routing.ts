@@ -20,6 +20,7 @@ export const ru: Record<keyof typeof en, Message> = {
   'proxies.latency': 'Задержка',
   'proxies.automaticSelection': 'Группа {type} выбирает ноду сама',
   'proxies.noGroups': 'В конфиге нет групп прокси',
+  'proxies.noSelectors': 'В конфиге нет групп типа Selector',
   'proxies.protocol': 'Протокол / тип группы',
   'proxies.protocolUnknown': 'Протокол неизвестен',
   'proxies.sortLabel': 'Порядок',

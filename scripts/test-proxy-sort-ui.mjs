@@ -14,6 +14,7 @@ const out = path.join(root, '.proxy-sort-check')
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 const errors = []
 const writes = []
+const delays = []
 let browser
 let mock
 let mockOutput = ''
@@ -40,12 +41,13 @@ const node = (name, type = 'Vless', delay = 100) => ({ name, type, history: [{ t
 const providerNodes = [node('node-z', 'Vless', 300), node('node-a', 'Trojan', 100), node('node-m', 'Vless', 200), node('extra-z'), node('extra-a')]
 const group = (name, all, extra = {}) => ({ name, type: 'Selector', all, now: all[0], history: [], ...extra })
 const proxies = {
-  GLOBAL: group('GLOBAL', ['Select', 'Video', 'Closed', 'Search hidden', 'Hidden']),
+  GLOBAL: group('GLOBAL', ['Select', 'Video', 'Closed', 'Search hidden', 'Hidden', 'Auto']),
   Select: group('Select', ['Manual', 'Compatible only', 'node-z', 'node-a', 'node-m']),
   Video: group('Video', ['node-m', 'node-z', 'node-a']),
   Closed: group('Closed', ['node-z', 'node-m', 'node-a']),
   'Search hidden': group('Search hidden', ['extra-z', 'extra-a']),
   Hidden: group('Hidden', ['node-z', 'node-a'], { hidden: true }),
+  Auto: group('Auto', ['node-z', 'node-a'], { type: 'URLTest' }),
   Manual: node('Manual'),
   'Compatible only': node('Compatible only'),
   // Older controllers expose provider members through /proxies as well.
@@ -77,7 +79,10 @@ try {
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
   page.on('pageerror', error => errors.push(error.message))
-  page.on('request', request => { if (!['GET', 'HEAD'].includes(request.method())) writes.push(request.url()) })
+  page.on('request', request => {
+    if (!['GET', 'HEAD'].includes(request.method())) writes.push(request.url())
+    else if (/\/(delay|healthcheck)$/.test(new URL(request.url()).pathname)) delays.push(request.url())
+  })
   await page.route(`${origin}/proxies`, route => route.fulfill({ json: { proxies } }))
   await page.route(`${origin}/providers/proxies`, route => route.fulfill({ json: { providers: {
     fixture: { vehicleType: 'HTTP', proxies: providerNodes },
@@ -123,6 +128,29 @@ try {
   await expectOrder(page, 'Video', ['node-a', 'node-m', 'node-z'])
   console.log('PASS: filtered sorting preserves independent preferences after reload')
   await page.screenshot({ path: path.join(out, 'individual-sorting-light-1440.png'), fullPage: true })
+  await page.getByRole('tab', { name: 'Selectors', exact: true }).click()
+  await poll(async () => (await page.evaluate(() => location.hash)).includes('tab=selectors'), 'selectors tab hash')
+  // The inactive Groups panel stays mounted but hidden; scope checks to the visible panel.
+  const panel = page.getByRole('tabpanel')
+  const activeCard = name => panel.locator('section').filter({ has: page.getByRole('button', { name: `Test latency for ${name}`, exact: true }) })
+  assert.equal(await activeCard('Auto').count(), 0, 'URLTest group is not a selector')
+  assert.equal(await panel.locator('section.proxy-group').count(), 4, 'Only Selector groups remain')
+  await activeCard('Select').getByRole('button', { name: 'Retest latency for node-z', exact: true }).click()
+  await poll(async () => delays.some(url => url.includes('node-z')), 'node retest works on the selectors tab')
+  const selectorsEntry = new URL(entry.href)
+  selectorsEntry.hash = '/proxies?tab=selectors'
+  await page.goto(selectorsEntry.href)
+  await page.reload()
+  await poll(async () => await page.getByRole('tab', { name: 'Selectors', exact: true }).getAttribute('aria-selected') === 'true', 'deep link restores the selectors tab')
+  assert.equal(await activeCard('Auto').count(), 0)
+  await page.getByRole('tab', { name: 'Groups', exact: true }).click()
+  await card(page, 'Auto').waitFor()
+  assert.equal(await page.evaluate(() => location.hash), '#/proxies', 'groups tab clears the hash parameter')
+  await page.route(`${origin}/proxies`, route => route.fulfill({ json: { proxies: { GLOBAL: proxies.GLOBAL, Auto: proxies.Auto } } }))
+  await page.goto(selectorsEntry.href)
+  await page.reload()
+  await panel.getByText('No Selector groups in the configuration').waitFor()
+  console.log('PASS: Selectors tab shows only Selector groups, keeps latency tools, deep-links, returns to Groups and has an empty state')
   assert.deepEqual(errors, [], 'No browser errors')
   assert.deepEqual(writes, [], 'Sorting is local; no write API requests')
   console.log(`PASS: individual sorting has no browser errors or controller writes; screenshots ${out}`)
