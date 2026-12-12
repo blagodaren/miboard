@@ -1,6 +1,6 @@
 {
   "name": "miboard",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "A lightweight, self-hosted dashboard for mihomo",
   "engines": {
     "node": ">=24"
@@ -35,7 +35,8 @@
     "test:settings-transfer": "node --test scripts/test-settings-transfer.ts",
     "test:devices": "node --test scripts/devices.test.ts scripts/device-flow.test.ts",
     "test:devices:ui": "node scripts/test-devices-ui.mjs",
-    "test:overview": "node --test scripts/overview.test.ts scripts/test-traffic-history.ts",
+    "test:overview": "node --test scripts/overview.test.ts scripts/test-traffic-history.ts scripts/test-site-checks.ts",
+    "benchmark:overview": "node scripts/benchmark-overview.mjs",
     "test:overview:ui": "node scripts/test-overview.mjs",
     "test:geography": "node --test scripts/test-geography.mjs scripts/test-geodb.mjs scripts/test-geo-resolver.mjs",
     "test:geography:ui": "node scripts/check-geography.mjs",
@@ -73,7 +74,7 @@
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
     "vite": "^8.3.6",
-    "ws": "^8.22.2"
+    "ws": "^8.23.2"
   },
   "dependencies": {
     "@lucide/svelte": "^1.70.0",

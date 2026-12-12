@@ -21,7 +21,9 @@ import { ConnectionRates, readLiveUpdateMode, saveLiveUpdateMode, validLiveUpdat
 
 export type ConnRow = Connection & { dl: number; ul: number }
 
-const WINDOW = 90 // секунд истории трафика
+function validCounter(value: number): boolean {
+  return Number.isFinite(value) && value >= 0
+}
 
 class Core {
   status = $state<'boot' | 'setup' | 'connecting' | 'ok' | 'lost'>('boot')
@@ -41,6 +43,7 @@ class Core {
   }
   version = $state('')
   prizrak = $state(false)
+  proxyRoutes = $state.raw<string[] | null>(null)
   backend = $state<Backend>({ url: '', secret: '' })
 
   up = $state(0)
@@ -52,9 +55,8 @@ class Core {
   memory = $state(0)
   memoryReady = $state(false)
   memoryOnline = $state(false)
-  /** счётчик кадров — график перерисовывается по нему, массивы не реактивны */
+  /** История не реактивна, поэтому подписчики используют счётчик кадров. */
   tick = $state(0)
-  readonly series: { t: number[]; up: number[]; down: number[] } = { t: [], up: [], down: [] }
   readonly trafficHistory = new TrafficHistory()
 
   conns = $state.raw<ConnRow[]>([])
@@ -62,8 +64,18 @@ class Core {
   connectionsFresh = $state(false)
   connectionsOnline = $state(false)
   #analysisTracker = new AnalysisTracker()
-  analysis = $state.raw(this.#analysisTracker.snapshot())
+  #analysisRevision = $state(0)
+  // Keep counting every frame. Build the sorted, cached snapshot only on pages that read it.
+  get analysis() {
+    void this.#analysisRevision
+    return this.#analysisTracker.snapshot()
+  }
+  get overview() {
+    void this.#analysisRevision
+    return this.#analysisTracker.overview()
+  }
   configs = $state<Configs | null>(null)
+  modePending = $state(false)
   streamsOpen = $state(0)
   liveUpdateMode = $state<LiveUpdateMode>(readLiveUpdateMode())
   liveUpdateSaved = $state(true)
@@ -75,15 +87,11 @@ class Core {
   #stops: Array<() => void> = []
   #rates = new ConnectionRates()
   #generation = 0
+  #modeRevision = 0
+  #routesRequest = 0
   #longHistory: typeof import('./long-history.svelte').longHistory | null = null
 
   constructor() {
-    const now = Math.floor(Date.now() / 1000)
-    for (let i = WINDOW; i > 0; i--) {
-      this.series.t.push(now - i)
-      this.series.up.push(0)
-      this.series.down.push(0)
-    }
     document.addEventListener?.('visibilitychange', () => this.#syncVisibility())
   }
 
@@ -121,7 +129,7 @@ class Core {
       this.status = 'lost'
       this.#start(generation)
       void this.refreshConfigs()
-      void this.#detectPrizrak(generation, b)
+      void this.refreshProxyRoutes()
       return true
     } catch (e) {
       if (generation !== this.#generation) return false
@@ -158,9 +166,13 @@ class Core {
 
   async refreshConfigs() {
     const generation = this.#generation
+    const revision = this.#modeRevision
+    const changingMode = this.modePending
     try {
       const configs = await api.configs()
       if (generation === this.#generation) {
+        // A GET overlapping a mode change can return a pre-PATCH snapshot.
+        if (this.configs && (changingMode || revision !== this.#modeRevision)) configs.mode = this.configs.mode
         this.configs = configs
         // Version strings may be identical to mihomo; use the advertised API fields.
         if (typeof configs['lgbm-auto-update'] === 'boolean' ||
@@ -174,38 +186,55 @@ class Core {
     }
   }
 
-  async #detectPrizrak(generation: number, b: Backend) {
+  /** Reuse the Smart-group probe. Keep only route names, not node histories or credentials. */
+  async refreshProxyRoutes() {
+    const request = ++this.#routesRequest
+    this.proxyRoutes = null
     try {
-      const data = await api.proxies(b)
-      if (generation === this.#generation && data?.proxies && typeof data.proxies === 'object' &&
-        !Array.isArray(data.proxies) && Object.values(data.proxies).some((proxy) => proxy?.type === 'Smart')) this.prizrak = true
+      const { proxies } = await api.proxies(this.backend)
+      if (request !== this.#routesRequest) return
+      if (!proxies || typeof proxies !== 'object' || Array.isArray(proxies)) throw new Error('proxies')
+      const routes: string[] = []
+      for (const [name, proxy] of Object.entries(proxies)) {
+        if (proxy?.type === 'Smart') this.prizrak = true
+        if (!name || !proxy || proxy.hidden || ['Reject', 'RejectDrop', 'Pass'].includes(proxy.type)) continue
+        if (name === 'DIRECT' || name === 'GLOBAL' || Array.isArray(proxy.all)) routes.push(name)
+      }
+      this.proxyRoutes = routes
     } catch {
-      // Optional metadata must not affect connection status. Avoid unsupported-endpoint probes on mihomo.
+      if (request === this.#routesRequest) this.proxyRoutes = []
     }
   }
 
   async setMode(mode: Mode) {
-    if (!this.configs) return
+    if (!this.configs || this.modePending || this.configs.mode === mode) return
     const generation = this.#generation
     const backend = { ...this.backend }
     const prev = this.configs.mode
+    this.#modeRevision++
+    this.modePending = true
     this.configs.mode = mode
     try {
       await api.patchConfigs({ mode }, backend)
-      if (generation === this.#generation) notifications.dismiss('routing-mode')
+      if (generation === this.#generation && this.configs) {
+        this.configs.mode = mode
+        notifications.dismiss('routing-mode')
+      }
     } catch (error) {
       if (generation === this.#generation && this.configs) {
         this.configs.mode = prev
         notifications.show({ id: 'routing-mode', tone: 'error', scope: backend.url,
           message: () => t('notifications.modeError', { message: errorMessage(error) }) })
       }
+    } finally {
+      if (generation === this.#generation) this.modePending = false
     }
   }
 
   resetAnalysis() {
     this.#analysisTracker.reset()
     if (this.connectionsReady && this.connectionsOnline) this.#analysisTracker.ingest(this.conns)
-    this.analysis = this.#analysisTracker.snapshot()
+    this.#analysisRevision++
   }
 
   setLiveUpdateMode(value: LiveUpdateMode): boolean {
@@ -256,19 +285,14 @@ class Core {
         '/traffic',
         (d) => {
           if (generation !== this.#generation) return
+          // Throw before mutating state so stream() does not renew the idle timer on invalid frames.
+          if (!validCounter(d?.up) || !validCounter(d?.down) ||
+            (d.upTotal !== undefined && !validCounter(d.upTotal)) ||
+            (d.downTotal !== undefined && !validCounter(d.downTotal))) throw new Error('traffic')
           this.up = d.up
           this.down = d.down
           if (d.upTotal !== undefined) this.upTotal = d.upTotal
           if (d.downTotal !== undefined) this.downTotal = d.downTotal
-          const s = this.series
-          s.t.push(Math.floor(Date.now() / 1000))
-          s.up.push(d.up)
-          s.down.push(d.down)
-          if (s.t.length > WINDOW) {
-            s.t.shift()
-            s.up.shift()
-            s.down.shift()
-          }
           this.trafficHistory.append(Date.now() / 1000, d.down, d.up)
           this.trafficReady = true
           this.#received('/traffic')
@@ -286,6 +310,7 @@ class Core {
       ),
       stream<{ inuse: number }>('/memory', (d) => {
         if (generation !== this.#generation) return
+        if (!validCounter(d?.inuse)) throw new Error('memory')
         this.memory = d.inuse
         this.memoryReady = true
         this.#received('/memory')
@@ -299,13 +324,17 @@ class Core {
         '/connections',
         (d) => {
           if (generation !== this.#generation) return
+          if (!validCounter(d?.uploadTotal) || !validCounter(d?.downloadTotal) ||
+            (d.connections !== null && (!Array.isArray(d.connections) ||
+              d.connections.some(row => typeof row?.id !== 'string' || !row.id || !row.metadata)))) throw new Error('connections')
           this.upTotal = d.uploadTotal
           this.downTotal = d.downloadTotal
-          this.conns = this.#rates.sample(d.connections ?? [])
-          connectionJournal.observe(d.connections ?? [])
-          this.#longHistory?.observe(d.connections ?? [])
-          this.#analysisTracker.ingest(d.connections ?? [])
-          this.analysis = this.#analysisTracker.snapshot()
+          const connections = d.connections ?? []
+          this.conns = this.#rates.sample(connections)
+          connectionJournal.observe(connections)
+          this.#longHistory?.observe(connections)
+          this.#analysisTracker.ingest(connections)
+          this.#analysisRevision++
           this.connectionsReady = true
           this.connectionsFresh = true
           this.#received('/connections')
@@ -358,21 +387,15 @@ class Core {
     this.memoryOnline = false
     this.version = ''
     this.prizrak = false
+    this.#routesRequest++
+    this.proxyRoutes = null
+    this.modePending = false
     this.conns = []
     this.connectionsReady = false
     this.connectionsFresh = false
     this.configs = null
     this.resetAnalysis()
     this.trafficHistory.reset()
-    const now = Math.floor(Date.now() / 1000)
-    this.series.t.length = 0
-    this.series.up.length = 0
-    this.series.down.length = 0
-    for (let i = WINDOW; i > 0; i--) {
-      this.series.t.push(now - i)
-      this.series.up.push(0)
-      this.series.down.push(0)
-    }
     this.tick++
   }
 }

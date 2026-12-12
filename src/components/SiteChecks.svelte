@@ -51,7 +51,6 @@
     }
   }
   function inspect(url: string) { diagnosticHost = new URL(url).hostname; diagnosticRequest++ }
-  const result = (url: string, target: SiteTarget) => cells.find(cell => cell.url === url && siteTargetKey(cell.target) === siteTargetKey(target))
   onDestroy(() => { alive = false; controller?.abort(); onrunning(false) })
 </script>
 
@@ -76,7 +75,32 @@
     </form>
     {#if cells.length}
       <p class="text-xs text-fg-2" role="status">{t('sites.progress', { done: completed, total: cells.length })}</p>
-      <div class="isolate max-h-96 overflow-auto rounded-control border border-line"><table class="w-full border-collapse text-xs" data-testid="site-results"><thead><tr><th class="sticky top-0 left-0 z-20 min-w-28 bg-card p-3 text-left font-medium sm:min-w-40">{t('sites.node')}</th>{#each runUrls as url}<th class="sticky top-0 z-10 min-w-44 max-w-64 break-all bg-card p-3 text-left font-normal"><span>{url}</span><button type="button" class="mt-2 block min-h-11 text-accent-ink underline" onclick={() => inspect(url)}>{t('sites.inspect')}</button></th>{/each}</tr></thead><tbody>{#each runTargets as target (siteTargetKey(target))}<tr class="border-t border-line"><th class="sticky left-0 z-0 min-w-28 max-w-56 break-words bg-card p-3 text-left font-normal sm:min-w-40">{targetLabel(target)}</th>{#each runUrls as url}{@const cell = result(url, target)}<td class="p-3 font-mono" title={cell?.error ? errorMessage(cell.error) : ''}>{#if cell?.state === 'done'}{t('sites.done', { delay: cell.delay! })}{:else}{t(`sites.${cell?.state ?? 'pending'}`)}{/if}</td>{/each}</tr>{/each}</tbody></table></div>
+      <div class="isolate max-h-96 overflow-auto rounded-control border border-line">
+        <table class="w-full border-collapse text-xs" data-testid="site-results">
+          <thead><tr>
+            <th class="sticky top-0 left-0 z-20 min-w-28 bg-card p-3 text-left font-medium sm:min-w-40">{t('sites.node')}</th>
+            {#each runUrls as url}
+              <th class="sticky top-0 z-10 min-w-44 max-w-64 break-all bg-card p-3 text-left font-normal">
+                {url}
+                <button type="button" class="mt-2 block min-h-11 text-accent-ink underline" onclick={() => inspect(url)}>{t('sites.inspect')}</button>
+              </th>
+            {/each}
+          </tr></thead>
+          <tbody>
+            {#each runTargets as target, row (siteTargetKey(target))}
+              <tr class="border-t border-line">
+                <th class="sticky left-0 z-0 min-w-28 max-w-56 break-words bg-card p-3 text-left font-normal sm:min-w-40">{targetLabel(target)}</th>
+                {#each runUrls as _, column}
+                  {@const cell = cells[column * runTargets.length + row]}
+                  <td class="p-3 font-mono" title={cell?.error ? errorMessage(cell.error) : ''}>
+                    {#if cell?.state === 'done'}{t('sites.done', { delay: cell.delay! })}{:else}{t(`sites.${cell?.state ?? 'pending'}`)}{/if}
+                  </td>
+                {/each}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
       <p class="text-xs leading-5 text-fg-3">{t('sites.dnsHint')}</p>
     {/if}
     {#if diagnosticHost}<DomainDiagnostics initialHost={diagnosticHost} requestId={diagnosticRequest} onclose={() => diagnosticHost = ''} />{/if}

@@ -162,7 +162,17 @@ For a separately hosted dashboard, replace the files on the host first. Once the
 
 The chart keeps up to 24 hours of observations in the current tab, with 30-minute, 1-hour and 24-hour ranges. Reloading or reconnecting starts fresh history; gaps add no invented traffic. Regions use core destination metadata and local GeoIP, with an explicit unknown category. Overview does not request external GeoIP or DNS lookups.
 
-Tests: `npm run test:overview`; with Vite running, `npm run test:overview:ui`.
+### Service availability
+
+1. Below the chart, select Popular (8 websites), API (8 hosts) or Network (14 hosts).
+2. Choose a test route. `DIRECT` connects from the device running the core. `GLOBAL` and other visible groups use their current selection. The check leaves routing mode unchanged and does not simulate application rules.
+3. Select **Check** to test the current category over HTTPS. The dashboard requests up to three measurements at once, with a five-second core timeout per host.
+
+**Responded** means mihomo returned a positive delay. The median only includes successful measurements. An access denial can also respond to a HEAD request. The [mihomo delay endpoint](https://github.com/MetaCubeX/mihomo/blob/Meta/hub/route/proxies.go) does not return the site's HTTP status, exit country, subscription access, packet loss or hop count. For DNS providers the check measures HTTPS reachability only.
+
+Opening Overview and switching categories do not start probes. The browser sends the URLs to the core without third-party API keys. [The core may record measurements in its delay history](https://github.com/MetaCubeX/mihomo/blob/Meta/adapter/adapter.go). **Stop** and leaving Overview cancel queued checks and stop waiting for replies. The core may finish requests it has already accepted. Results for each category remain visible until you change the test route or leave the page.
+
+Run `npm run test:overview` for unit tests, `npm run test:overview:ui` with Vite running for browser checks and `npm run benchmark:overview` to compare computation times using synthetic data.
 
 ## Devices
 

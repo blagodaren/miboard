@@ -2,6 +2,7 @@ import type { Message } from '../../i18n-types'
 
 export const en = {
   'overview.title': 'Overview',
+  'overview.waiting': 'Waiting for data',
   'overview.modeRule': 'rule-based',
   'overview.modeGlobal': 'global',
   'overview.modeDirect': 'direct',

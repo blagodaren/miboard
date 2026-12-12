@@ -53,6 +53,13 @@ export type AnalysisSnapshot = {
   truncated: boolean
 }
 
+type OverviewStat = Pick<AnalysisStat, 'name' | 'download' | 'upload' | 'connections'>
+export type OverviewSnapshot = Pick<AnalysisSnapshot, 'startedAt' | 'truncated' | 'totals'> & {
+  domains: OverviewStat[]
+  proxies: OverviewStat[]
+  ips: (OverviewStat & Pick<IPStat, 'countries'>)[]
+}
+
 type TrackedConnection = {
   domain: string
   sniffedDomain: boolean
@@ -169,10 +176,23 @@ function bucket(map: Map<string, Bucket>, name: string): Bucket {
   return row
 }
 
-function accumulate(row: Bucket, connection: TrackedConnection) {
+function addTraffic(row: Omit<OverviewStat, 'name'>, connection: TrackedConnection) {
   row.download += connection.download
   row.upload += connection.upload
   row.connections++
+}
+
+function addOverviewRow(rows: Map<string, OverviewStat>, name: string, connection: TrackedConnection) {
+  let row = rows.get(name)
+  if (!row) {
+    row = { name, download: 0, upload: 0, connections: 0 }
+    rows.set(name, row)
+  }
+  addTraffic(row, connection)
+}
+
+function accumulate(row: Bucket, connection: TrackedConnection) {
+  addTraffic(row, connection)
   row.active += Number(connection.active)
   row.lastSeen = Math.max(row.lastSeen, connection.lastSeen)
   if (connection.domain) row.domains.add(connection.domain)
@@ -202,6 +222,7 @@ export class AnalysisTracker {
   #firstFrame = true
   #truncated = false
   #cached: AnalysisSnapshot | null = null
+  #overview: OverviewSnapshot | null = null
 
   reset(now = Date.now()): void {
     this.#connections.clear()
@@ -210,6 +231,7 @@ export class AnalysisTracker {
     this.#firstFrame = true
     this.#truncated = false
     this.#cached = null
+    this.#overview = null
   }
 
   ingest(connections: readonly Connection[], now = Date.now()): void {
@@ -217,6 +239,7 @@ export class AnalysisTracker {
     this.#firstFrame = false
     this.#updatedAt = now
     this.#cached = null
+    this.#overview = null
     for (const tracked of this.#connections.values()) tracked.active = false
     const seen = new Set<string>()
 
@@ -319,6 +342,39 @@ export class AnalysisTracker {
     }
   }
 
+  /** Rankings sort by the user's metric. They need neither the detail tables nor their cross-references. */
+  overview(): OverviewSnapshot {
+    if (this.#overview) return this.#overview
+    const domains = new Map<string, OverviewStat>()
+    const proxies = new Map<string, OverviewStat>()
+    const ips = new Map<string, OverviewStat>()
+    const countries = new Map<string, Set<string>>()
+    const totals = { download: 0, upload: 0, connections: 0, active: 0 }
+    for (const tracked of this.#connections.values()) {
+      addTraffic(totals, tracked)
+      totals.active += Number(tracked.active)
+      if (tracked.domain) addOverviewRow(domains, tracked.domain, tracked)
+      addOverviewRow(proxies, tracked.proxy, tracked)
+      if (!tracked.ip) continue
+      addOverviewRow(ips, tracked.ip, tracked)
+      if (tracked.countries.size) {
+        const codes = countries.get(tracked.ip)
+        if (codes) addValues(codes, tracked.countries)
+        else countries.set(tracked.ip, new Set(tracked.countries))
+      }
+    }
+
+    this.#overview = {
+      startedAt: this.#startedAt, truncated: this.#truncated, totals,
+      domains: [...domains.values()], proxies: [...proxies.values()],
+      ips: Array.from(ips.values(), row => {
+        const codes = countries.get(row.name)
+        return { ...row, countries: codes ? [...codes] : [] }
+      }),
+    }
+    return this.#overview
+  }
+
   snapshot(): AnalysisSnapshot {
     if (this.#cached) return this.#cached
     const domains = new Map<string, Bucket>()
@@ -331,11 +387,10 @@ export class AnalysisTracker {
       inbounds: new Map(), protocols: new Map(), users: new Map(),
     }
     const trafficInfo = new Map<string, Pick<TrafficDimensionStat, 'dimension' | 'label' | 'inboundName' | 'inboundType'>>()
-    const totals = { download: 0, upload: 0, connections: this.#connections.size, active: 0 }
+    const totals = { download: 0, upload: 0, connections: 0, active: 0 }
 
     for (const tracked of this.#connections.values()) {
-      totals.download += tracked.download
-      totals.upload += tracked.upload
+      addTraffic(totals, tracked)
       totals.active += Number(tracked.active)
       if (tracked.domain) accumulate(bucket(domains, tracked.domain), tracked)
       if (tracked.ip) accumulate(bucket(ips, tracked.ip), tracked)

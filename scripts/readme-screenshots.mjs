@@ -11,6 +11,7 @@ import { chromium } from 'playwright'
 import { APP_UPDATE_URL, stubAppUpdates } from './app-update-fixture.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
+const routes = process.argv.includes('--overview-only') ? ['overview'] : ['overview', 'proxies', 'devices', 'geography']
 const output = path.join(root, 'docs/images')
 const controller = 'http://demo-gateway.example'
 const start = Date.parse('2026-11-10T15:00:00Z')
@@ -107,6 +108,15 @@ try {
       const url = new URL(request.url())
       assert.equal(request.method(), 'GET', 'Screenshots must not mutate controller state')
       if (url.pathname === '/proxies') return route.fulfill({ json: { proxies: data.proxies } })
+      if (url.pathname === '/proxies/GLOBAL/delay') {
+        const host = new URL(url.searchParams.get('url')).hostname
+        const delays = { 'www.google.com': 42, 'github.com': 86, 'www.instagram.com': 71, 'www.facebook.com': 65,
+          'gateway.discord.gg': 119, 'store.steampowered.com': 153, 'www.apple.com': 87, 'www.cloudflare.com': 48,
+          'dns.google': 54, 'one.one.one.one': 49, 'dns.quad9.net': 68, 'www.fastly.com': 78,
+          'www.akamai.com': 91, 'a0.awsstatic.com': 104 }
+        assert.ok(Object.hasOwn(delays, host), `Missing demo value for ${host}`)
+        return route.fulfill({ json: { delay: delays[host] } })
+      }
       if (url.pathname === '/providers/proxies') return route.fulfill({ json: { providers: data.providers } })
       if (url.pathname === '/rules') return route.fulfill({ json: { rules: hosts.map(host => ({ type: 'DomainSuffix', payload: host, proxy: data.names[0], size: -1 })) } })
       const response = await route.fetch({ url: `${origin}${url.pathname}${url.search}` })
@@ -139,7 +149,13 @@ try {
       for (const [type, socket] of sockets) socket.send(JSON.stringify(snapshot(type)))
       await page.clock.runFor(1000)
     }
-    for (const route of ['overview', 'proxies', 'devices', 'geography']) {
+    for (const route of routes) {
+      if (route === 'overview') {
+        const services = page.getByTestId('service-checks')
+        await services.getByRole('radio', { name: locale === 'ru' ? 'Сеть' : 'Network', exact: true }).click()
+        await services.getByRole('button', { name: locale === 'ru' ? 'Проверить' : 'Check', exact: true }).click()
+        await ready(async () => await services.locator('[data-state=done]').count() === 14, 'Demo checks did not finish')
+      }
       if (route === 'geography') {
         await page.evaluate(() => { localStorage.setItem('miboard.theme', 'light') })
         // Use the real theme control so the change uses the application's theme state.
@@ -166,7 +182,7 @@ try {
   }
   assert.deepEqual(errors, [])
   assert.deepEqual(forbiddenRequests, [])
-  console.log('PASS: eight README screenshots, RU/EN, synthetic telemetry, no user API or external requests, no browser errors or overflow')
+  console.log(`PASS: ${routes.length * 2} README screenshots, RU/EN, synthetic telemetry, no user API or external requests, no browser errors or overflow`)
 } finally {
   await browser?.close()
   if (mock && mock.exitCode === null) { const closed = once(mock, 'exit'); mock.kill(); await closed }

@@ -225,6 +225,39 @@ test('the 5000-record bound keeps the newest records regardless of input order',
   assert.equal(retained.at(-1)!.connection.id, String(JOURNAL_LIMIT - 1))
 })
 
+test('unchanged frames respect both retention boundaries even when the clock moves backwards', async t => {
+  const { journal } = fixture(t, new Map([['a', { retention: '1h', entries: [
+    entry('old', NOW - 3600000), entry('recent', NOW), entry('ahead', NOW + 60000),
+  ] }]]))
+  await journal.activateBackend('a')
+  const initial = journal.entries
+  let notifications = 0
+  journal.subscribe(() => notifications++)
+  journal.observe([], NOW)
+  assert.equal(journal.entries, initial)
+  assert.equal(notifications, 0)
+  journal.observe([], NOW + 1)
+  assert.deepEqual(journal.entries.map(row => row.connection.id), ['ahead', 'recent'])
+  journal.observe([], NOW - 1)
+  assert.deepEqual(journal.entries.map(row => row.connection.id), ['recent'])
+  assert.equal(notifications, 2)
+})
+
+test('live closures reuse clean history, deduplicate reopened IDs and strip unknown properties', async t => {
+  const { journal } = fixture(t, new Map([['a', { retention: '24h', entries: [
+    entry('stable', NOW - 1000), entry('reopened', NOW - 2000),
+  ] }]]))
+  await journal.activateBackend('a')
+  const stable = journal.entries[0]
+  const reopened = { ...connection('reopened', { download: 999 }), secret: 'private' }
+  journal.observe([reopened], NOW)
+  journal.observe([], NOW + 1000)
+  assert.deepEqual(journal.entries.map(row => row.connection.id), ['reopened', 'stable'])
+  assert.equal(journal.entries[1], stable)
+  assert.equal(journal.entries[0].connection.download, 999)
+  assert.equal('secret' in journal.entries[0].connection, false)
+})
+
 test('journals persist per backend and switching servers never archives the prior active snapshot', async t => {
   const { journal, data } = fixture(t)
   await journal.activateBackend('http://a:9090')

@@ -3,6 +3,7 @@ import type { en } from '../en/monitoring'
 
 export const ru: Record<keyof typeof en, Message> = {
   'overview.title': 'Обзор',
+  'overview.waiting': 'Ждём данные',
   'overview.modeRule': 'по правилам',
   'overview.modeGlobal': 'глобальный',
   'overview.modeDirect': 'прямой',

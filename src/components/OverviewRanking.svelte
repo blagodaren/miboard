@@ -7,8 +7,9 @@
   import Link2 from '@lucide/svelte/icons/link-2'
   import { bytes, count } from '../lib/format'
   import { i18n, t } from '../lib/i18n.svelte'
+  import { topSix } from '../lib/overview'
 
-  type Row = { id: string; name: string; download: number; upload: number; connections: number; flag?: string }
+  type Row = { id?: string; name: string; download: number; upload: number; connections: number; flag?: string }
   let { title, icon: Icon, rows, href, bars = true }: {
     title: string
     icon: typeof Globe
@@ -18,9 +19,8 @@
   } = $props()
   let metric = $state<'traffic' | 'connections'>('traffic')
   const value = (row: Row) => metric === 'traffic' ? row.download + row.upload : row.connections
-  const ranked = $derived([...rows].sort((a, b) => value(b) - value(a) || a.name.localeCompare(b.name, i18n.intlLocale)).slice(0, 6))
-  const total = $derived(rows.reduce((sum, row) => sum + value(row), 0))
-  const percent = (amount: number) => new Intl.NumberFormat(i18n.intlLocale, { style: 'percent', maximumFractionDigits: 1 }).format(total ? amount / total : 0)
+  const { ranked, total } = $derived(topSix(rows, value, i18n.intlLocale))
+  const percent = $derived(new Intl.NumberFormat(i18n.intlLocale, { style: 'percent', maximumFractionDigits: 1 }))
 </script>
 
 <section class="ranking" aria-label={title} data-testid="overview-ranking">
@@ -33,7 +33,7 @@
   </header>
   {#if ranked.length}
     <ol class="ranking-list">
-      {#each ranked as row, index (row.id)}
+      {#each ranked as row, index (row.id ?? row.name)}
         {@const rowTotal = row.download + row.upload}
         <li class="ranking-row" data-testid="overview-rank-row">
           <span class="rank num">{index + 1}</span>
@@ -59,7 +59,7 @@
               <span class="download" title={t('overview.downloaded')}><ArrowDown size={12} />{bytes(row.download)}</span>
               <span class="upload" title={t('overview.uploaded')}><ArrowUp size={12} />{bytes(row.upload)}</span>
               <span class="connections" title={t('overview.connections')}><Link2 size={12} />{count(row.connections)}</span>
-              {#if bars}<span class="share">{percent(value(row))}</span>{/if}
+              {#if bars}<span class="share">{percent.format(total ? value(row) / total : 0)}</span>{/if}
             </div>
           </div>
         </li>

@@ -1,4 +1,4 @@
-import type { AnalysisSnapshot, IPStat } from './analysis'
+import { ANALYSIS_CONNECTION_LIMIT, type OverviewSnapshot } from './analysis.ts'
 import { countryCode } from './geography.ts'
 
 export type OverviewRegion = {
@@ -8,21 +8,60 @@ export type OverviewRegion = {
   connections: number
 }
 
+/** Scoped to this page and GeoDB instance. Cache misses as well as located IPs. */
+export function cachedLookup(database: { lookup: (ip: string) => string | null }) {
+  const cache = new Map<string, string | null>()
+  return (ip: string) => {
+    const cached = cache.get(ip)
+    if (cached !== undefined) return cached
+    const value = database.lookup(ip)
+    if (cache.size < ANALYSIS_CONNECTION_LIMIT) cache.set(ip, value)
+    return value
+  }
+}
+
+/** Only six entries are displayed. Don't sort a potentially large session to produce them. */
+export function topSix<T extends { name: string }>(rows: readonly T[], value: (row: T) => number, locale: string) {
+  const ranked: T[] = []
+  const collator = new Intl.Collator(locale)
+  let total = 0
+  for (const row of rows) {
+    const amount = value(row)
+    total += amount
+    let position = ranked.length
+    while (position) {
+      const previous = ranked[position - 1]
+      const diff = amount - value(previous)
+      if (diff < 0 || (diff === 0 && collator.compare(row.name, previous.name) >= 0)) break
+      position--
+    }
+    if (position < 6) {
+      ranked.splice(position, 0, row)
+      if (ranked.length > 6) ranked.pop()
+    }
+  }
+  return { ranked, total }
+}
+
 function nonnegative(value: number): number {
   return Number.isFinite(value) ? Math.max(0, value) : 0
 }
 
-function region(row: IPStat, lookup?: (ip: string) => string | null): string | null {
-  const countries = new Set(row.countries.map(countryCode).filter((code): code is string => code !== null))
-  // Merged IP metadata can contain conflicting destinations. Do not guess which one is correct.
-  if (countries.size > 1) return null
-  if (countries.size === 1) return countries.values().next().value ?? null
-  return lookup ? countryCode(lookup(row.name)) : null
+function region(row: OverviewSnapshot['ips'][number], lookup?: (ip: string) => string | null): string | null {
+  let country: string | null = null
+  for (const raw of row.countries) {
+    const code = countryCode(raw)
+    if (!code) continue
+    // Conflicting destination metadata must never fall back to a guess.
+    if (country && country !== code) return null
+    country = code
+  }
+  return country ?? countryCode(lookup?.(row.name))
 }
 
 /** Session regions, including closed connections and the unlocated/no-IP remainder. No DNS. */
 export function overviewRegions(
-  snapshot: Pick<AnalysisSnapshot, 'ips' | 'totals'>,
+  snapshot: Pick<OverviewSnapshot, 'ips' | 'totals'>,
   lookup?: (ip: string) => string | null,
 ): OverviewRegion[] {
   const countries = new Map<string, OverviewRegion>()

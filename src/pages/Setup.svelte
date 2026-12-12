@@ -108,12 +108,15 @@
     if (!removing) return
     const target = removing
     const label = target.name || host(target.url)
-    removeSavedBackend(target.id)
-    profiles = savedBackends()
-    const failed = profiles.some(profile => profile.id === target.id)
-    notifications.show({ id: 'backend-profile-remove', tone: failed ? 'error' : 'success', message: () => t(failed ? 'backends.removeError' : 'backends.removedMessage', { name: label }) })
-    if (selectedId === removing.id) add()
     removing = null
+    try {
+      profiles = removeSavedBackend(target.id)
+    } catch {
+      notifications.show({ id: 'backend-profile-remove', tone: 'error', message: () => t('backends.removeError', { name: label }) })
+      return
+    }
+    if (selectedId === target.id) add()
+    notifications.show({ id: 'backend-profile-remove', tone: 'success', message: () => t('backends.removedMessage', { name: label }) })
   }
 
   function prepareBackend(): Backend | null {

@@ -112,6 +112,122 @@ try {
   await mkdir(out, { recursive: true })
 
   {
+    const data = await newPage('ru', 'dark')
+    const { page, context } = data
+    const checks = []
+    let proxyReads = 0
+    const group = 'Test / EU & 東京'
+    const gate = Promise.withResolvers()
+    let hold = false
+    await page.route(`${origin}/proxies`, route => {
+      proxyReads++
+      return route.fulfill({ json: { proxies: {
+        DIRECT: { type: 'Direct' }, GLOBAL: { type: 'Selector', all: [group] },
+        [group]: { type: 'Selector', all: ['DIRECT'] },
+        Hidden: { type: 'Selector', all: [], hidden: true }, REJECT: { type: 'Reject' },
+      } } })
+    })
+    await page.route(/\/proxies\/[^/]+\/delay\?/, async route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      const host = new URL(url.searchParams.get('url')).hostname
+      checks.push({ path: url.pathname, host, timeout: url.searchParams.get('timeout'), method: request.method() })
+      if (hold) await gate.promise
+      if (host === 'www.netflix.com') return route.fulfill({ status: 504, json: {} })
+      if (host === 'www.tiktok.com') return route.fulfill({ status: 503, json: {} })
+      if (host === 'notebooklm.google.com') return route.fulfill({ json: { delay: 0 } })
+      const delays = { 'chatgpt.com': 118, 'www.youtube.com': 43, 'claude.ai': 164, 'gemini.google.com': 220, 'web.telegram.org': 82 }
+      return route.fulfill({ json: { delay: delays[host] ?? 58 } })
+    })
+    await populate(data)
+    const panel = page.getByTestId('service-checks')
+    const selector = panel.getByRole('combobox', { name: 'Маршрут проверки' })
+    const button = name => panel.getByRole('button', { name, exact: true })
+    const category = name => panel.getByRole('radio', { name, exact: true })
+    await selector.waitFor()
+    assert.equal(await selector.inputValue(), 'GLOBAL')
+    assert.deepEqual(await selector.locator('option').allTextContents(), ['DIRECT', 'GLOBAL', group])
+    assert.equal(proxyReads, 1, 'reuse the controller capability request')
+    assert.equal(checks.length, 0, 'landing on the page must not probe sites')
+    await selector.selectOption(group)
+    await button('Проверить').click()
+    await panel.getByText('Ответили 5 из 8').waitFor()
+    assert.equal(checks.length, 8)
+    assert.ok(checks.every(c => c.method === 'GET' && c.path === `/proxies/${encodeURIComponent(group)}/delay` && c.timeout === '5000'))
+    assert.equal(await panel.locator('[data-state=done]').count(), 5)
+    await panel.getByText('Медиана 118 мс').waitFor()
+    for (const text of ['Тайм-аут', 'Нет ответа', 'Сбой замера']) await panel.getByText(text, { exact: true }).waitFor()
+    await panel.screenshot({ path: path.join(out, 'services-ru-dark.png') })
+    await page.setViewportSize({ width: 320, height: 844 })
+    await noOverflow(page, 'mobile results')
+    await panel.screenshot({ path: path.join(out, 'services-ru-mobile.png') })
+    await category('API').click()
+    await button('Проверить').click()
+    await panel.getByText('Ответили 8 из 8').waitFor()
+    assert.ok(checks.some(c => c.host === 'api.openai.com'))
+    await category('Популярные').click()
+    await panel.getByText('Ответили 5 из 8').waitFor()
+    await selector.selectOption('DIRECT')
+    assert.equal(await panel.locator('[data-state=idle]').count(), 8, 'no results from another route')
+    await category('Сеть').click()
+    hold = true
+    await button('Проверить').click()
+    await poll(() => checks.length === 19, 'three active network checks')
+    assert.equal(await selector.isDisabled(), true)
+    assert.equal(await category('API').isDisabled(), true)
+    await button('Остановить').click()
+    await panel.getByText('Остановлено', { exact: true }).waitFor()
+    gate.resolve()
+    assert.equal(await panel.locator('[data-state=cancelled]').count(), 14)
+    assert.equal(checks.length, 19, 'queued requests must not start after cancellation')
+    assert.ok(checks.slice(16).every(c => c.path === '/proxies/DIRECT/delay'))
+    await noOverflow(page, 'mobile cancellation')
+    let denied = 0
+    await page.route(/\/proxies\/DIRECT\/delay\?/, route => {
+      denied++
+      return route.fulfill({ status: 401, json: {} })
+    })
+    await button('Повторить').click()
+    await panel.getByRole('alert').filter({ hasText: 'Ядро отклонило проверку' }).waitFor()
+    assert.ok(denied > 0 && denied <= 3, 'a controller access failure stops the queue')
+    assert.equal(await panel.locator('[data-state=failed]').count(), 0, 'controller errors do not imply a failed service')
+    await context.close()
+    console.log('PASS: manual service checks, encoded routes, status, median, switching, cancellation and mobile layout')
+  }
+
+  {
+    const data = await newPage('en', 'light', 390)
+    const { page, context } = data
+    await page.route(`${origin}/proxies`, route => route.fulfill({ status: 503, json: {} }), { times: 1 })
+    await populate(data)
+    const panel = page.getByTestId('service-checks')
+    await panel.getByRole('button', { name: 'Reload routes' }).click()
+    await panel.getByRole('button', { name: 'Check', exact: true }).click()
+    await panel.getByText('8 of 8 responded').waitFor()
+    await noOverflow(page, 'recovered service checks')
+    await panel.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await panel.screenshot({ path: path.join(out, 'services-en-mobile.png') })
+    const pending = Promise.withResolvers()
+    let requests = 0
+    await page.route(/\/proxies\/GLOBAL\/delay\?/, async route => {
+      requests++
+      await pending.promise
+      return route.fulfill({ json: { delay: 16 } })
+    })
+    await panel.getByRole('button', { name: 'Check again' }).click()
+    await poll(() => requests === 3, 'checks pending on page exit')
+    await page.evaluate(() => { location.hash = '/history' })
+    await panel.waitFor({ state: 'detached' })
+    pending.resolve()
+    await page.evaluate(() => { location.hash = '/overview' })
+    await panel.getByRole('button', { name: 'Check', exact: true }).waitFor()
+    assert.equal(requests, 3, 'leaving the page cancels queued checks')
+    assert.equal(await panel.locator('[data-state=idle]').count(), 8)
+    await context.close()
+    console.log('PASS: service route list recovery on the mock controller')
+  }
+
+  {
     const data = await newPage()
     const { page, context } = data
     await populate(data)

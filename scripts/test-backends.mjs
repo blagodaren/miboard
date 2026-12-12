@@ -99,7 +99,7 @@ function session(seed = {}, address = 'https://dashboard.test/', fetchResponse) 
   let coreExports
   const runtime = () => coreExports ??= evaluate(coreCode, 'core.svelte.ts')
   return {
-    api, store, storage, location, sockets, timers, requests, document,
+    api, analysis, store, storage, location, sockets, timers, requests, document,
     advance(milliseconds, run = true) {
       const end = now + milliseconds
       while (run) {
@@ -856,6 +856,35 @@ test('запоздавший кадр после сна не маскирует 
   assert.equal(s.timers.size, 0)
 })
 
+test('аналитика учитывает каждый кадр, но строит сводку только по запросу', async t => {
+  const s = session()
+  const snapshot = t.mock.method(s.analysis.AnalysisTracker.prototype, 'snapshot')
+  const core = s.core()
+  await core.connect({ url: 'http://router.test', secret: '' })
+  const stream = s.sockets.find(socket => new URL(socket.url).pathname === '/connections')
+  stream.onopen()
+  const frame = download => stream.onmessage({ data: JSON.stringify({
+    uploadTotal: 0, downloadTotal: download,
+    connections: [{ id: 'one', start: '2026-01-01', download, upload: 0, chains: ['DIRECT'], metadata: { host: 'example.com' } }],
+  }) })
+  frame(100)
+  frame(250)
+  frame(40) // A reset counter proves the intermediate frame was counted.
+  assert.equal(snapshot.mock.callCount(), 0)
+  const first = core.analysis
+  assert.equal(first.totals.download, 190)
+  assert.equal(core.analysis, first)
+  frame(60)
+  assert.equal(core.analysis.totals.download, 210)
+  assert.equal(first.totals.download, 190, 'a paused view retains its original snapshot')
+  core.resetAnalysis()
+  assert.equal(core.analysis.totals.download, 0)
+  frame(85)
+  assert.equal(core.analysis.totals.download, 25)
+  core.disconnect()
+  assert.equal(core.analysis.totals.connections, 0)
+})
+
 test('eco приостанавливает скрытую вкладку, сохраняет накопления и возобновляет скорости с новой базы', async () => {
   const s = session()
   const core = s.core()
@@ -1019,6 +1048,102 @@ test('Prizrak API сохраняет PascalCase веса и сообщает err
 
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve)) }
 
+test('запоздавшие настройки и списки групп не перезаписывают новые данные', async () => {
+  const lateConfig = Promise.withResolvers()
+  const lateRoutes = Promise.withResolvers()
+  let first = true, routes = 0
+  const s = session({}, 'https://dashboard.test/', async (url, init) => {
+    if (init.method === 'PATCH') return new Response(null, { status: 204 })
+    if (url.pathname === '/version') return Response.json({ version: 'test' })
+    if (url.pathname === '/configs') {
+      if (!first) return lateConfig.promise
+      first = false
+      return Response.json({ mode: 'rule' })
+    }
+    if (++routes === 1) return lateRoutes.promise
+    return Response.json({ proxies: { New: { type: 'Selector', all: ['DIRECT'] } } })
+  })
+  const core = s.core()
+  await core.connect({ url: 'http://router.test', secret: '' })
+  await settle()
+  const refresh = core.refreshConfigs()
+  await core.setMode('direct')
+  await core.refreshProxyRoutes()
+  lateRoutes.resolve(Response.json({ proxies: { Old: { type: 'Selector', all: [] } } }))
+  lateConfig.resolve(Response.json({ mode: 'rule', ipv6: true }))
+  await refresh
+  await settle()
+  assert.equal(core.configs.mode, 'direct')
+  assert.equal(core.configs.ipv6, true)
+  assert.deepEqual(plain(core.proxyRoutes), ['New'])
+  core.disconnect()
+  assert.equal(core.proxyRoutes, null)
+})
+
+test('смена режима не допускает конкурирующие PATCH и игнорирует запоздалый откат другого ядра', async () => {
+  const pending = []
+  const s = session({}, 'https://dashboard.test/', async (url, init) => {
+    if (init.method === 'PATCH') return new Promise(resolve => pending.push(resolve))
+    if (url.pathname === '/version') return Response.json({ version: 'test' })
+    if (url.pathname === '/configs') return Response.json({ mode: url.hostname === 'first.test' ? 'rule' : 'global' })
+    return Response.json({ proxies: {} })
+  })
+  const core = s.core()
+  await core.connect({ url: 'http://first.test', secret: '' })
+  await settle()
+  const first = core.setMode('global')
+  assert.ok(core.modePending)
+  await core.setMode('direct')
+  assert.equal(pending.length, 1)
+  pending.shift()(new Response('', { status: 500 }))
+  await first
+  assert.equal(core.configs.mode, 'rule')
+  assert.equal(core.modePending, false)
+  const late = core.setMode('direct')
+  await core.connect({ url: 'http://second.test', secret: '' })
+  await settle()
+  const next = core.setMode('direct')
+  pending.shift()(new Response('', { status: 500 }))
+  await late
+  assert.ok(core.modePending)
+  assert.equal(core.configs.mode, 'direct')
+  pending.shift()(new Response(null, { status: 204 }))
+  await next
+  assert.equal(core.modePending, false)
+  assert.equal(core.configs.mode, 'direct')
+  core.disconnect()
+})
+
+test('неполные кадры не заменяют статистику и не продлевают срок ожидания потока', async () => {
+  const s = session()
+  const core = s.core()
+  await core.connect({ url: 'http://router.test', secret: '' })
+  await settle()
+  for (const ws of s.sockets) {
+    ws.onopen()
+    ws.onmessage({ data: '{}' })
+  }
+  assert.equal(core.connectionsFresh || core.memoryReady || core.trafficReady, false)
+  const send = (path, data) => s.sockets.find(ws => ws.url.pathname === path).onmessage({ data: JSON.stringify(data) })
+  send('/traffic', { up: 15, down: 90 })
+  send('/memory', { inuse: 70 })
+  send('/connections', { uploadTotal: 7, downloadTotal: 88, connections: [{ id: 'one', metadata: {}, download: 3, upload: 1 }] })
+  assert.equal(core.connectionsFresh && core.memoryReady && core.trafficReady, true)
+  s.advance(10000)
+  send('/traffic', { up: 22, down: '100' })
+  send('/memory', { inuse: -1 })
+  send('/connections', { uploadTotal: 1, downloadTotal: 2, connections: [null] })
+  assert.equal(core.conns.length, 1)
+  assert.equal(core.overview.totals.connections, 1)
+  assert.equal(core.downTotal, 88)
+  assert.equal(core.down, 90)
+  assert.equal(core.memory, 70)
+  s.advance(5000)
+  assert.equal(core.connectionsFresh || core.memoryReady || core.trafficReady, false)
+  assert.equal(core.staleStreams.length, 3)
+  core.disconnect()
+})
+
 test('Core определяет Prizrak по параметрам /configs или типу Smart без имени в версии и unsupported API запросов', async () => {
   for (const [config, proxies, expected] of [
     [{ mode: 'rule', 'lgbm-auto-update': false }, null, true],
@@ -1071,6 +1196,61 @@ test('поздние Prizrak config и capability ответы не включа
   await settle()
   assert.equal(core.prizrak, false)
   assert.equal(core.configs.mode, 'direct')
+  assert.deepEqual(plain(core.proxyRoutes), [])
   assert.equal(core.backend.url, 'http://new.test')
+  core.disconnect()
+})
+
+test('пустой или неожиданный ответ /version не заменяет рабочий профиль и не запускает WebSocket', async () => {
+  const saved = { url: 'https://router.test', secret: 'working', name: 'Дом' }
+  for (const body of [null, '', 'null', '[]', '{}', 'true', '{"version":42}', '{"version":"  "}']) {
+    const s = session({}, 'https://dashboard.test/', async () => new Response(body, { status: body === null ? 204 : 200 }))
+    s.api.saveBackend(saved)
+    const before = [...s.store]
+    const core = s.core()
+    assert.equal(await core.connect({ ...saved, secret: 'wrong' }), false, String(body))
+    assert.equal(core.errorKey, 'coreManagement.invalidResponse')
+    assert.equal(core.status, 'setup')
+    assert.equal(s.api.backend().url, '')
+    assert.deepEqual([...s.store], before)
+    assert.equal(s.requests.length, 1)
+    assert.equal(s.sockets.length, 0)
+  }
+})
+
+test('ошибка удаления профиля откатывает список, секреты и последний сервер', () => {
+  for (const key of ['miboard.backends', 'miboard.secrets', 'miboard.backend']) {
+    const s = session()
+    s.api.saveBackend({ url: 'http://other.test', secret: 'other' })
+    s.api.saveBackend({ url: 'http://router.test', secret: 'active' })
+    const [target] = s.api.savedBackends()
+    const before = [...s.store]
+    const operation = key === 'miboard.backend' ? 'removeItem' : 'setItem'
+    const original = s.storage[operation]
+    s.storage[operation] = (name, value) => {
+      if (name === key) throw new Error('Storage blocked')
+      return original(name, value)
+    }
+    assert.throws(() => s.api.removeSavedBackend(target.id), { code: 'storage' })
+    assert.deepEqual([...s.store], before)
+    assert.equal(s.reload().api.initialBackend().secret, 'active')
+  }
+})
+
+test('ошибка автосохранения не смешивает секреты и не мешает подключению в памяти', async () => {
+  const s = session()
+  const saved = { url: 'https://router.test', secret: 'old' }
+  s.api.saveBackend(saved)
+  const before = [...s.store]
+  const setItem = s.storage.setItem
+  s.storage.setItem = (key, value) => {
+    if (key === 'miboard.secrets') throw new Error('Quota exceeded')
+    setItem(key, value)
+  }
+  const core = s.core()
+  assert.equal(await core.connect({ ...saved, secret: 'new' }), true)
+  assert.equal(s.api.backend().secret, 'new')
+  assert.deepEqual([...s.store], before)
+  assert.equal(s.reload().api.initialBackend().secret, 'old')
   core.disconnect()
 })

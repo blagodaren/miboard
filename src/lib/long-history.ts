@@ -38,6 +38,11 @@ function compact(rows: HistoryAmount[]) {
 }
 export function mergeHistoryBucket(previous: HistoryBucket | undefined, delta: HistoryBucket): HistoryBucket {
   const out = previous ? structuredClone(previous) : emptyHistoryBucket(delta.hour)
+  // Older buckets can have all their named slots occupied by idle connections.
+  if (previous) {
+    out.devices = out.devices.filter(row => row.down || row.up)
+    out.domains = out.domains.filter(row => row.down || row.up)
+  }
   out.down += delta.down; out.up += delta.up
   out.observedMs = Math.min(HISTORY_HOUR, out.observedMs + delta.observedMs)
   out.gaps += delta.gaps
@@ -89,6 +94,7 @@ export class HistoryAccumulator {
         const { item, fraction } = segments[i]
         const d = i === segments.length - 1 ? down : Math.floor(totalDown * fraction)
         const u = i === segments.length - 1 ? up : Math.floor(totalUp * fraction)
+        if (!d && !u) continue
         down -= d; up -= u; item.down += d; item.up += u
         addAmount(item.devices, { name: label(conn.metadata?.sourceIP), down: d, up: u })
         addAmount(item.domains, { name: label(conn.metadata?.host || conn.metadata?.sniffHost || conn.metadata?.destinationIP).toLowerCase(), down: d, up: u })

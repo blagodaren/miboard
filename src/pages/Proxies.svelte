@@ -123,6 +123,7 @@
   let selecting = $state<Record<string, boolean>>({})
   const nodesSelecting = $derived(Object.keys(selecting).length > 0)
   let selectionBusy = $state(false)
+  const toolsDisabled = $derived(toolsBusy || selectionBusy || nodesSelecting || loading || metadataLoading || groupsTesting || nodesTesting || !!batch?.running)
   let selectionSource = $state('')
   let selectionController: AbortController | null = null
   const sortingId = (group: string) => JSON.stringify([core.backend.url, group])
@@ -216,12 +217,13 @@
   const groupElementId = (name: string) => `proxy-group-${encodeURIComponent(name)}`
   let linkedGroup = ''
   async function revealLinkedGroup() {
+    if (tab !== 'groups') return
     const name = new URLSearchParams(location.hash.split('?')[1] ?? '').get('group')
     if (!name || name === linkedGroup || !proxies[name]?.all || (proxies[name].hidden && !showHidden)) return
     linkedGroup = name
-    query = ''; tab = 'groups'; open = { ...open, [name]: true }
+    query = ''; open = { ...open, [name]: true }
     await tick()
-    if (currentBackend()) document.getElementById(groupElementId(name))?.scrollIntoView({ block: 'start', behavior: 'instant' })
+    if (currentBackend() && tab === 'groups') document.getElementById(groupElementId(name))?.scrollIntoView({ block: 'start', behavior: 'instant' })
   }
   async function copyGroupLink(name: string) {
     const url = new URL(location.href)
@@ -278,7 +280,7 @@
     tab = next
     // An update cancelled by leaving Providers may still have reached the controller.
     // Re-read metadata on return, without racing an ongoing group operation.
-    if (next === 'providers' && currentBackend() && !toolsBusy && !selectionBusy && !nodesSelecting && !groupsTesting && !nodesTesting && !batch?.running && !metadataLoading) void load()
+    if (next === 'providers' && currentBackend() && !toolsDisabled) void load()
   }
 
   function changeTab(next: string) {
@@ -611,10 +613,10 @@
 <PageHeader title={t('proxies.title')} meta={tab === 'groups' ? t('proxies.groups', { count: groups.length }) : t('providers.count', { count: providerCount })} />
 
 <div class="tool-row">
-<ProxyScenes {backend} disabled={stabilityBusy || providersBusy || sitesBusy || selectionBusy || nodesSelecting || loading || metadataLoading || groupsTesting || nodesTesting || !!batch?.running}
+<ProxyScenes {backend} disabled={toolsDisabled}
   onrunning={value => scenesBusy = value} oncomplete={() => { if (currentBackend()) void load() }} />
 <SiteChecks {backend} targets={stabilityTargets} initialUrl={delaySettings.value.url}
-  disabled={stabilityBusy || providersBusy || scenesBusy || selectionBusy || nodesSelecting || loading || metadataLoading || groupsTesting || nodesTesting || !!batch?.running}
+  disabled={toolsDisabled}
   onrunning={value => sitesBusy = value} oncomplete={() => { if (currentBackend()) void load() }} />
 </div>
 
@@ -670,7 +672,7 @@
   </fieldset>
 </details>
   <ProxyStability {backend} targets={stabilityTargets} settings={delaySettings.value}
-    disabled={providersBusy || selectionBusy || nodesSelecting || loading || metadataLoading || groupsTesting || nodesTesting || !!batch?.running}
+    disabled={toolsDisabled}
     onrunning={(running) => { stabilityBusy = running }} oncomplete={() => { if (currentBackend()) void load() }} />
 </div>
 
@@ -815,7 +817,7 @@
   <Tabs.Content value="providers">
     {#if tab === 'providers'}
       <ProxyProviders {backend} providers={proxyProviders} loadError={providerError} loading={metadataLoading}
-        disabled={stabilityBusy || selectionBusy || nodesSelecting || loading || metadataLoading || groupsTesting || nodesTesting || !!batch?.running}
+        disabled={toolsDisabled}
         onreload={load} onbusy={(busy) => { providersBusy = busy }} oninspect={inspectNode} />
     {/if}
   </Tabs.Content>

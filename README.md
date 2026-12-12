@@ -10,7 +10,7 @@
   <strong>Русский</strong> · <a href="README.en.md">English</a>
 </p>
 <p align="center">
-  <a href="https://github.com/blagodaren/miboard/releases/tag/v0.2.2"><img src="https://img.shields.io/badge/release-0.2.2-e8a33d?style=flat-square" alt="Релиз 0.2.2"></a>
+  <a href="https://github.com/blagodaren/miboard/releases/tag/v0.2.3"><img src="https://img.shields.io/badge/release-0.2.3-e8a33d?style=flat-square" alt="Релиз 0.2.3"></a>
   <a href="https://github.com/blagodaren/miboard/releases"><img src="https://img.shields.io/github/downloads/blagodaren/miboard/total?style=flat-square&amp;color=e8a33d" alt="Общее число скачиваний файлов релизов"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748b?style=flat-square" alt="Лицензия MIT"></a>
   <a href="https://svelte.dev"><img src="https://img.shields.io/badge/Svelte-5-64748b?style=flat-square" alt="Svelte 5"></a>
@@ -40,7 +40,7 @@ MIBoard — статическая панель для существующег�
 
 | Раздел | Что можно увидеть и сделать |
 | --- | --- |
-| **Обзор** | Загрузка и отдача, график за 30 минут / 1 час / 24 часа, рейтинги доменов, прокси и регионов |
+| **Обзор** | Загрузка и отдача, график за 30 минут / 1 час / 24 часа, рейтинги доменов, прокси и регионов, [проверка 30 сервисов](docs/FEATURES.ru.md#доступность-сервисов) |
 | **Прокси** | Выбор нод, провайдеры и подписки, замеры задержки, история по URL, проверка стабильности |
 | **Устройства** | Потоки «устройство → прокси → назначение», локальные названия, процессы и направления |
 | **Соединения** | Настраиваемые столбцы, подробные метаданные и JSON, журнал завершённых соединений |
@@ -76,10 +76,10 @@ MIBoard — статическая панель для существующег�
 
 ## Скачать
 
-| Архив 0.2.2 | Когда выбирать | Проверка |
+| Архив 0.2.3 | Когда выбирать | Проверка |
 | --- | --- | --- |
-| [**dist.zip**](https://github.com/blagodaren/miboard/releases/download/v0.2.2/dist.zip) | Основной вариант: шрифты и GeoDB включены, внешний CDN не нужен | [SHA-256](https://github.com/blagodaren/miboard/releases/download/v0.2.2/dist.zip.sha256) |
-| [dist-cdn-fonts.zip](https://github.com/blagodaren/miboard/releases/download/v0.2.2/dist-cdn-fonts.zip) | Меньший архив; шрифты загружаются с `unpkg.com` | [SHA-256](https://github.com/blagodaren/miboard/releases/download/v0.2.2/dist-cdn-fonts.zip.sha256) |
+| [**dist.zip**](https://github.com/blagodaren/miboard/releases/download/v0.2.3/dist.zip) | Основной вариант: шрифты и GeoDB включены, внешний CDN не нужен | [SHA-256](https://github.com/blagodaren/miboard/releases/download/v0.2.3/dist.zip.sha256) |
+| [dist-cdn-fonts.zip](https://github.com/blagodaren/miboard/releases/download/v0.2.3/dist-cdn-fonts.zip) | Меньший архив; шрифты загружаются с `unpkg.com` | [SHA-256](https://github.com/blagodaren/miboard/releases/download/v0.2.3/dist-cdn-fonts.zip.sha256) |
 
 Функции в обоих архивах одинаковые. Если CDN недоступен, второй вариант использует системные шрифты; цветные флаги на Windows могут не отображаться.
 

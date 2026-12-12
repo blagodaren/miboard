@@ -7,13 +7,15 @@
     onchange: (v: T) => void
     label: string
     full?: boolean
+    disabled?: boolean
   }
-  let { value, options, onchange, label, full = false }: Props = $props()
+  let { value, options, onchange, label, full = false, disabled = false }: Props = $props()
 </script>
 
 <ToggleGroup.Root
   type="single"
   {value}
+  {disabled}
   onValueChange={(v) => v && onchange(v as T)}
   aria-label={label}
   class="inline-flex h-11 items-center gap-0.5 rounded-control border border-field-border bg-raised p-0.5 sm:h-8 {full ? 'w-full' : ''}"

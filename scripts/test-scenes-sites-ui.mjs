@@ -33,6 +33,8 @@ try {
   }, { origin })
   const page = await context.newPage(); page.setDefaultTimeout(12000)
   const errors = [], writes = [], checks = []
+  const sceneGate = Promise.withResolvers()
+  const siteGate = Promise.withResolvers()
   page.on('pageerror', error => errors.push(error.message))
   let remote = null
   const targetGroup = 'Video / Europe & 東京'
@@ -46,9 +48,14 @@ try {
       if (method === 'PUT') { remote = request.postDataJSON(); writes.push({ path: url.pathname, method }); return route.fulfill({ status: 204 }) }
       return route.fulfill({ json: remote })
     }
-    if (/\/delay$|\/healthcheck$/.test(url.pathname)) { checks.push({ path: url.pathname, url: url.searchParams.get('url') }); return route.fulfill({ json: { delay: 37 } }) }
+    if (/\/delay$|\/healthcheck$/.test(url.pathname)) {
+      checks.push({ path: url.pathname, url: url.searchParams.get('url') })
+      await siteGate.promise
+      return route.fulfill({ json: { delay: 37 } })
+    }
     if (url.pathname.startsWith('/proxies/') && ['PUT', 'DELETE'].includes(method)) {
       const name = decodeURIComponent(url.pathname.slice('/proxies/'.length)); writes.push({ path: url.pathname, method, name })
+      await sceneGate.promise
       if (method === 'DELETE') proxies[name].fixed = ''
       else { proxies[name].now = request.postDataJSON().name; if (proxies[name].type === 'URLTest') proxies[name].fixed = proxies[name].now }
       return route.fulfill({ status: 204 })
@@ -58,6 +65,20 @@ try {
   await page.goto(`${origin}/ui/#/proxies?${new URLSearchParams({ group: targetGroup, hideMode: '1', disableUpgradeCore: 'core', disableTunMode: 'tun' })}`)
   const linked = page.locator('section.proxy-group').filter({ has: page.getByTitle(targetGroup, { exact: true }) })
   await poll(async () => (await linked.locator('[data-proxy-node]').count()) === 2, 'Deep link did not open target group')
+  const series = page.getByTestId('proxy-stability').locator('button')
+  const updateProviders = page.getByTestId('providers-update-all')
+  async function checkToolLock(gate, operation) {
+    try {
+      assert.ok(await series.isDisabled(), `Stability checks must wait for ${operation}`)
+      await page.getByRole('tab', { name: 'Providers', exact: true }).click()
+      assert.ok(await updateProviders.isDisabled(), `Provider updates must wait for ${operation}`)
+    } finally {
+      gate.resolve()
+    }
+    await poll(() => updateProviders.isEnabled(), `Providers stayed locked after ${operation}`)
+    await page.getByRole('tab', { name: 'Groups', exact: true }).click()
+    await poll(() => series.isEnabled(), `Stability checks stayed locked after ${operation}`)
+  }
   const scenes = page.getByTestId('proxy-scenes'); await scenes.locator('summary').first().click()
   await scenes.getByTestId('scene-name').fill('Work')
   await scenes.getByRole('button', { name: 'Save current choices', exact: true }).click()
@@ -65,6 +86,8 @@ try {
   proxies.A.now = 'two'; proxies.Auto.fixed = 'two'
   await scenes.getByRole('button', { name: 'Preview changes', exact: true }).click()
   await scenes.getByTestId('scene-apply').click()
+  await poll(() => writes.some(write => write.name), 'Scene did not start')
+  await checkToolLock(sceneGate, 'scene changes')
   await poll(async () => proxies.A.now === 'one' && proxies.Auto.fixed === '', 'Scene did not restore selection and automatic state')
   assert.ok(writes.some(write => write.name === 'Auto' && write.method === 'DELETE'))
   await poll(async () => await scenes.getByRole('button', { name: 'Preview changes', exact: true }).isEnabled(), 'Scene controls remained busy')
@@ -85,6 +108,8 @@ try {
   await sites.getByRole('checkbox', { name: 'one', exact: true }).check()
   await sites.getByRole('checkbox', { name: 'provider-leaf · subscription / one', exact: true }).check()
   await sites.getByRole('button', { name: 'Run checks', exact: true }).click()
+  await poll(() => checks.length > 0, 'URL checks did not start')
+  await checkToolLock(siteGate, 'URL checks')
   await poll(async () => await sites.getByText('RTT: 37 ms', { exact: true }).count() === 4, 'URL matrix did not complete')
   assert.equal(checks.length, 4)
   assert.ok(checks.some(check => check.path === '/providers/proxies/subscription%20%2F%20one/provider-leaf/healthcheck'))

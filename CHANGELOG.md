@@ -1,5 +1,21 @@
 # Журнал изменений
 
+## [0.2.3] — 2026-12-12
+
+### Русский
+
+- На «Обзоре» под графиком появилась «Доступность сервисов». Выберите одну из трёх категорий и маршрут, затем нажмите «Проверить». Для 30 адресов доступны статус и время ответа по HTTPS. В сводке видны число ответивших сервисов и медиана задержки. Проверку можно остановить.
+- Панель быстрее обновляет рейтинги, график трафика и журнал при большом числе соединений. При обрыве связи вместо устаревшей скорости отображается прочерк.
+- Переключение режима маршрутизации защищено от запоздалых ответов ядра. При проверке URL и применении сцен панель блокирует конфликтующие действия с прокси.
+- Исправлены сохранение и удаление профилей при сбоях хранилища. Соединения без прироста трафика больше не занимают места активных доменов и устройств в почасовой истории.
+
+### English
+
+- **Service availability** is now available below the Overview chart. Choose a category and a route, then select **Check**. The three categories cover 30 HTTPS hosts. Each row shows the status and response time, and the summary shows how many hosts responded and the median delay. You can stop a check in progress.
+- Rankings, the traffic chart and the connection journal update faster in large sessions. The panel shows a dash instead of a stale transfer rate when the stream disconnects.
+- Late controller responses no longer undo routing mode changes. The dashboard prevents conflicting proxy actions during URL checks and scene changes.
+- Fixed profile saving and removal when browser storage fails. Idle connections no longer crowd active domains and devices out of hourly history.
+
 ## [0.2.2] — 2026-11-24
 
 ### Русский

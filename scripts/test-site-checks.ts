@@ -1,6 +1,45 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseSiteUrls, runSiteChecks, siteCheckPath, siteTargetKey, type SiteCell } from '../src/lib/site-checks.ts'
+import { parseSiteUrls, runServiceChecks, runSiteChecks, serviceSummary, SERVICE_GROUPS, siteCheckPath, siteTargetKey, type SiteCell, type ServiceGroup } from '../src/lib/site-checks.ts'
+
+test('presets only probe distinct HTTPS hosts on the chosen route, without relaxing custom limits', async () => {
+  const seen = new Set<string>()
+  for (const key of Object.keys(SERVICE_GROUPS) as ServiceGroup[]) {
+    const calls: string[] = []
+    let active = 0, peak = 0
+    const cells = await runServiceChecks(key, 'Test / EU', async (target, url, timeout) => {
+      assert.equal(target.name, 'Test / EU')
+      assert.equal(timeout, 5000)
+      assert.equal(url, 'https://' + new URL(url).hostname + '/')
+      assert.ok(!seen.has(url))
+      seen.add(url)
+      calls.push(url)
+      peak = Math.max(peak, ++active)
+      await Promise.resolve()
+      active--
+      return { delay: 32 }
+    }, new AbortController().signal, () => {})
+    assert.equal(peak, 3)
+    assert.deepEqual(calls, SERVICE_GROUPS[key].map(([, host]) => 'https://' + host + '/'))
+    assert.equal(serviceSummary(cells).reached, calls.length)
+    await assert.rejects(runSiteChecks(calls, [{ name: 'one' }], 5000, async () => ({ delay: 1 }), new AbortController().signal, () => {}))
+  }
+  assert.equal(seen.size, 30)
+})
+
+test('summary excludes failures from the median and cancelled checks from the denominator', async () => {
+  const abort = new AbortController()
+  let cursor = 0
+  const cells = await runServiceChecks('popular', 'GLOBAL', async () => {
+    const delay = [201, 80, 0, 40, 100, -1, NaN, 0][cursor++]
+    return { delay }
+  }, abort.signal, () => {})
+  assert.deepEqual(serviceSummary(cells), { reached: 4, completed: 8, median: 90 })
+  abort.abort()
+  const stopped = await runServiceChecks('network', 'DIRECT', async () => { throw new Error('unexpected probe') }, abort.signal, () => {})
+  assert.ok(stopped.every(cell => cell.state === 'cancelled'))
+  assert.deepEqual(serviceSummary(stopped), { reached: 0, completed: 0, median: null })
+})
 
 test('accepts bounded HTTP URLs, removes fragments, rejects credentials and invalid protocols', () => {
   assert.deepEqual(parseSiteUrls('https://example.com/#a\nhttps://example.com/#b\nhttp://example.net/path'), ['https://example.com/', 'http://example.net/path'])

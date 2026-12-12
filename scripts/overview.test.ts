@@ -1,8 +1,35 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { AnalysisTracker, type AnalysisSnapshot, type IPStat } from '../src/lib/analysis.ts'
-import { overviewRegions } from '../src/lib/overview.ts'
+import { cachedLookup, overviewRegions, topSix } from '../src/lib/overview.ts'
 import type { Connection } from '../src/lib/api.ts'
+
+test('top six matches stable sorting for both metrics and locales, total covers all rows', () => {
+  const rows = ['яблоко', 'Zoo', 'abc', 'ёж', 'Zero', 'река', '1', 'A', 'a', 'Д', 'abc'].map((name, i) => ({
+    name, traffic: i % 4, connections: (i * 13) % 7,
+  }))
+  const before = structuredClone(rows)
+  for (const locale of ['ru-RU', 'en-US']) for (const key of ['traffic', 'connections'] as const) {
+    const expected = rows.toSorted((a, b) => b[key] - a[key] || a.name.localeCompare(b.name, locale)).slice(0, 6)
+    assert.deepEqual(topSix(rows, row => row[key], locale), {
+      ranked: expected,
+      total: rows.reduce((total, row) => total + row[key], 0),
+    })
+  }
+  assert.deepEqual(rows, before)
+  assert.deepEqual(topSix([], () => 0, 'en'), { ranked: [], total: 0 })
+})
+
+test('GeoDB cache includes misses and is local to the current database', () => {
+  let lookups = 0
+  const lookup = cachedLookup({ lookup(ip) { lookups++; return ip === '1.1.1.1' ? 'US' : null } })
+  for (let frame = 0; frame < 5; frame++) {
+    assert.equal(lookup('1.1.1.1'), 'US')
+    assert.equal(lookup('192.168.1.1'), null)
+  }
+  assert.equal(lookups, 2)
+  assert.equal(cachedLookup({ lookup: () => 'AU' })('1.1.1.1'), 'AU')
+})
 
 const ip = (name: string, countries: string[], download: number, upload = 0, connections = 1): IPStat => ({
   name, countries, download, upload, connections, active: 0, lastSeen: 0, domains: [], proxies: [], asn: [],
@@ -79,14 +106,54 @@ test('local lookup fills missing/invalid metadata and its result must also be a 
   assert.deepEqual(sums(rows), { download: 450, upload: 0, connections: 3 })
 })
 
+const connection = (id: string, destinationIP: string, country: string | null): Connection => ({
+  id, metadata: {
+    network: 'tcp', type: 'Tun', sourceIP: '192.168.1.2', sourcePort: '40000',
+    destinationIP, destinationPort: '443', host: 'example.com', destinationGeoIP: country ? [country] : null,
+  },
+  download: 100, upload: 20, start: '2026-11-08T12:00:00Z', chains: ['DIRECT'], rule: 'Match', rulePayload: '',
+})
+
+test('overview matches full session totals and groups through enrichment, changes, closure and reset', () => {
+  const tracker = new AnalysisTracker()
+  const compare = () => {
+    const overview = tracker.overview()
+    const full = tracker.snapshot()
+    assert.equal(tracker.overview(), overview, 'the current frame is cached')
+    assert.equal(overview.startedAt, full.startedAt)
+    assert.equal(overview.truncated, full.truncated)
+    assert.deepEqual(overview.totals, full.totals)
+    for (const key of ['domains', 'proxies', 'ips'] as const) {
+      const byName = (rows: typeof overview[typeof key]) => new Map(rows.map(row => [
+        row.name, { download: row.download, upload: row.upload, connections: row.connections },
+      ]))
+      assert.deepEqual(byName(overview[key]), byName(full[key]))
+    }
+    const codes = (rows: typeof overview.ips) => new Map(rows.map(row => [row.name, [...row.countries].sort()]))
+    assert.deepEqual(codes(overview.ips), codes(full.ips))
+    assert.deepEqual(overviewRegions(overview), overviewRegions(full))
+    return overview
+  }
+
+  tracker.reset(1000)
+  tracker.ingest([connection('a', '', null)], 1000)
+  const baseline = compare()
+  const a = connection('a', '1.1.1.1', 'US')
+  const b = connection('b', '1.1.1.1', 'DE')
+  tracker.ingest([{ ...a, download: 180, chains: [] }, b, b], 2000)
+  compare()
+  const moved = connection('a', '9.9.9.9', 'NL')
+  moved.metadata.sniffHost = 'updated.example.com'
+  tracker.ingest([moved, connection('x'.repeat(513), '', null)], 3000)
+  assert.equal(compare().truncated, true)
+  tracker.ingest([], 4000)
+  assert.equal(compare().totals.active, 0)
+  assert.deepEqual(baseline.ips, [], 'older snapshots stay unchanged')
+  tracker.reset(5000)
+  assert.equal(compare().totals.connections, 0)
+})
+
 test('closed connections retain session traffic; connections without IP remain unknown', () => {
-  const connection = (id: string, destinationIP: string, country: string | null): Connection => ({
-    id, metadata: {
-      network: 'tcp', type: 'Tun', sourceIP: '192.168.1.2', sourcePort: '40000',
-      destinationIP, destinationPort: '443', host: 'example.com', destinationGeoIP: country ? [country] : null,
-    },
-    download: 100, upload: 20, start: '2026-11-08T12:00:00Z', chains: ['DIRECT'], rule: 'Match', rulePayload: '',
-  })
   const tracker = new AnalysisTracker()
   tracker.ingest([])
   tracker.ingest([connection('located', '1.1.1.1', 'US'), connection('no-ip', '', null)])

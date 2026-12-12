@@ -104,6 +104,13 @@
     })
   }
 
+  async function reloadConfig() {
+    await api.reloadConfig()
+    if (core.backend.url === backend.url && core.backend.secret === backend.secret) {
+      await Promise.all([core.refreshConfigs(), core.refreshProxyRoutes()])
+    }
+  }
+
   function requestTun(value: boolean) {
     if (embed.disableTunMode || !current() || busy.tun || !core.configs || value === !!core.configs.tun?.enable) return
     requestedTun = value
@@ -201,7 +208,7 @@
           <div class="rounded-panel border border-line bg-card">
             {#if !embed.hideMode}
               {#snippet modeCtl()}
-                <Segmented full label={t('mode.routing')} value={cfg.mode} options={modes} onchange={(m) => core.setMode(m)} />
+                <Segmented full label={t('mode.routing')} disabled={core.modePending} value={cfg.mode} options={modes} onchange={(m) => core.setMode(m)} />
               {/snippet}
               {@render row(t('mode.label'), t('settings.modeHint'), modeCtl)}
             {/if}
@@ -261,7 +268,7 @@
           {@render row(t('settings.fakeIpCache'), t('settings.fakeIpHint'), fakeIp)}
           {#snippet dns()}{@render action('dns', t('settings.flush'), () => t('settings.dnsCache'), api.flushDns)}{/snippet}
           {@render row(t('settings.dnsCache'), '', dns)}
-          {#snippet reload()}{@render action('reload', t('settings.reload'), () => t('settings.config'), () => api.reloadConfig().then(() => { if (current()) return core.refreshConfigs() }))}{/snippet}
+          {#snippet reload()}{@render action('reload', t('settings.reload'), () => t('settings.config'), reloadConfig)}{/snippet}
           {@render row(t('settings.config'), t('settings.configHint'), reload)}
           {#snippet restart()}
             {@render feedback('restart')}

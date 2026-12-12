@@ -10,7 +10,7 @@
   <a href="README.md">Русский</a> · <strong>English</strong>
 </p>
 <p align="center">
-  <a href="https://github.com/blagodaren/miboard/releases/tag/v0.2.2"><img src="https://img.shields.io/badge/release-0.2.2-e8a33d?style=flat-square" alt="Release 0.2.2"></a>
+  <a href="https://github.com/blagodaren/miboard/releases/tag/v0.2.3"><img src="https://img.shields.io/badge/release-0.2.3-e8a33d?style=flat-square" alt="Release 0.2.3"></a>
   <a href="https://github.com/blagodaren/miboard/releases"><img src="https://img.shields.io/github/downloads/blagodaren/miboard/total?style=flat-square&amp;color=e8a33d" alt="Total release asset downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748b?style=flat-square" alt="MIT license"></a>
   <a href="https://svelte.dev"><img src="https://img.shields.io/badge/Svelte-5-64748b?style=flat-square" alt="Svelte 5"></a>
@@ -40,7 +40,7 @@ MIBoard is a static dashboard for an existing **mihomo** core. Serve it directly
 
 | Area | What you can inspect and control |
 | --- | --- |
-| **Overview** | Download and upload, 30-minute / 1-hour / 24-hour trends, top domains, proxies and regions |
+| **Overview** | Download and upload, 30-minute / 1-hour / 24-hour trends, top domains, proxies and regions, [availability checks for 30 services](docs/FEATURES.en.md#service-availability) |
 | **Proxies** | Node selection, providers and subscriptions, latency checks, per-URL histories and stability checks |
 | **Devices** | Device → proxy → destination flows, local names, processes and destinations |
 | **Connections** | Configurable columns, detailed metadata and JSON, a journal of closed connections |
@@ -76,10 +76,10 @@ MIBoard is a static dashboard for an existing **mihomo** core. Serve it directly
 
 ## Download
 
-| Version 0.2.2 | Choose this when | Verify |
+| Version 0.2.3 | Choose this when | Verify |
 | --- | --- | --- |
-| [**dist.zip**](https://github.com/blagodaren/miboard/releases/download/v0.2.2/dist.zip) | Recommended: fonts and GeoDB are included, with no font CDN required | [SHA-256](https://github.com/blagodaren/miboard/releases/download/v0.2.2/dist.zip.sha256) |
-| [dist-cdn-fonts.zip](https://github.com/blagodaren/miboard/releases/download/v0.2.2/dist-cdn-fonts.zip) | A smaller archive that loads fonts from `unpkg.com` | [SHA-256](https://github.com/blagodaren/miboard/releases/download/v0.2.2/dist-cdn-fonts.zip.sha256) |
+| [**dist.zip**](https://github.com/blagodaren/miboard/releases/download/v0.2.3/dist.zip) | Recommended: fonts and GeoDB are included, with no font CDN required | [SHA-256](https://github.com/blagodaren/miboard/releases/download/v0.2.3/dist.zip.sha256) |
+| [dist-cdn-fonts.zip](https://github.com/blagodaren/miboard/releases/download/v0.2.3/dist-cdn-fonts.zip) | A smaller archive that loads fonts from `unpkg.com` | [SHA-256](https://github.com/blagodaren/miboard/releases/download/v0.2.3/dist-cdn-fonts.zip.sha256) |
 
 Both archives have the same functionality. If the CDN is unavailable, the second build falls back to system fonts; color flags may be unavailable on Windows.
 

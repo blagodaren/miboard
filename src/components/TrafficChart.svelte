@@ -1,15 +1,14 @@
 <script lang="ts">
   import uPlot from 'uplot'
   import { onMount, untrack } from 'svelte'
-  import { core } from '../lib/core.svelte'
   import { speed } from '../lib/format'
   import { t, i18n } from '../lib/i18n.svelte'
   import type { TrafficSnapshot } from '../lib/traffic-history'
 
-  let { height = 300, range = 1800 }: { height?: number; range?: number } = $props()
+  let { height = 300, data }: { height?: number; data: TrafficSnapshot } = $props()
   let el: HTMLDivElement
   let plot: uPlot | null = null
-  let data = $state.raw<TrafficSnapshot>({ t: [], down: [], up: [], download: 0, upload: 0, startedAt: null })
+  let plotLocale: string
   let selected = $state<{ time: number; down: number; up: number; x: number } | null>(null)
   const tooltipId = $props.id()
 
@@ -24,7 +23,9 @@
     probe.remove()
     return color
   }
-  const timeLabel = (time: number) => new Date(time * 1000).toLocaleTimeString(i18n.intlLocale, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  const minutes = $derived(new Intl.DateTimeFormat(i18n.intlLocale, { hour: '2-digit', minute: '2-digit' }))
+  const fullTime = $derived(new Intl.DateTimeFormat(i18n.intlLocale, { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
+  const timeLabel = (time: number) => fullTime.format(time * 1000)
 
   function showCursor(chart: uPlot) {
     const index = chart.cursor.idx
@@ -39,7 +40,6 @@
   }
 
   function refresh() {
-    data = core.trafficHistory.snapshot(range)
     plot?.setData([data.t, data.down, data.up])
     if (plot) showCursor(plot)
   }
@@ -47,7 +47,7 @@
   function build() {
     plot?.destroy()
     selected = null
-    data = core.trafficHistory.snapshot(range)
+    plotLocale = i18n.locale
     const down = css('--traffic-down') || css('--accent')
     const up = css('--traffic-up') || css('--text-3')
     const axis = {
@@ -76,9 +76,8 @@
             incrs: [1, 2, 5, 10, 15, 30, 60, 300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 28800, 43200, 86400],
             values: (_u, ts) => {
               const seconds = (data.t[data.t.length - 1] ?? 0) - (data.t[0] ?? 0) < 600
-              return ts.map((time) => new Date(time * 1000).toLocaleTimeString(i18n.intlLocale, {
-                hour: '2-digit', minute: '2-digit', ...(seconds ? { second: '2-digit' } as const : {}),
-              }))
+              const formatter = seconds ? fullTime : minutes
+              return ts.map(time => formatter.format(time * 1000))
           } },
           { ...axis, size: el.clientWidth < 500 ? 64 : 76, space: 48, values: (_u, vs) => vs.map((v) => speed(v)) },
         ],
@@ -114,7 +113,6 @@
   }
 
   onMount(() => {
-    build()
     const ro = new ResizeObserver(() => plot?.setSize({ width: Math.max(1, el.clientWidth), height }))
     ro.observe(el)
     const mo = new MutationObserver(build)
@@ -131,14 +129,9 @@
   })
 
   $effect(() => {
-    void core.tick
-    void range
-    if (plot) untrack(refresh)
-  })
-
-  $effect(() => {
-    void i18n.locale
-    if (plot) untrack(build)
+    const locale = i18n.locale
+    void data
+    untrack(!plot || locale !== plotLocale ? build : refresh)
   })
 </script>
 

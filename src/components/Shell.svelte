@@ -112,7 +112,7 @@
         {#if core.configs && !embed.hideMode}
           <div class="flex flex-col gap-2">
             <span class="px-2 text-xs text-fg-3">{t('mode.label')}</span>
-            <Segmented label={t('mode.routing')} full value={core.configs.mode} options={modes} onchange={(m) => core.setMode(m)} />
+            <Segmented label={t('mode.routing')} full disabled={core.modePending} value={core.configs.mode} options={modes} onchange={(m) => core.setMode(m)} />
           </div>
         {/if}
       {/if}
@@ -140,6 +140,7 @@
         <!-- A compact select keeps the bar on one line at phone widths; fg-3 keeps the border at 3:1 on the deep bar. -->
         <select
           aria-label={t('mode.routing')}
+          disabled={core.modePending}
           value={core.configs.mode}
           onchange={(event) => core.setMode(event.currentTarget.value as Mode)}
           class="h-11 min-w-0 rounded-control border border-fg-3 bg-field px-3 text-[13px] text-fg transition-colors duration-150 ease-out hover:border-fg-2 focus-visible:border-accent-ink"

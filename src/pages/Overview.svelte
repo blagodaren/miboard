@@ -12,10 +12,11 @@
   import { proxyName } from '../lib/analysis-display'
   import { countryName } from '../lib/geography'
   import { loadGeoDatabase, type GeoDatabase } from '../lib/geo-db'
-  import { overviewRegions } from '../lib/overview'
+  import { cachedLookup, overviewRegions } from '../lib/overview'
   import PageHeader from '../components/PageHeader.svelte'
   import TrafficChart from '../components/TrafficChart.svelte'
   import OverviewRanking from '../components/OverviewRanking.svelte'
+  import ServiceChecks from '../components/ServiceChecks.svelte'
 
   let range = $state(1800)
   let rules = $state<number | null>(null)
@@ -24,7 +25,7 @@
   let database = $state.raw<GeoDatabase | null>(null)
   let databaseError = $state(false)
   let mounted = false
-  let rulesRequest = 0
+  let rulesRequest: AbortController | null = null
 
   const ranges = $derived([
     { value: 1800, label: t('overview.range30m') },
@@ -36,36 +37,42 @@
     void core.tick
     return core.trafficHistory.snapshot(range)
   })
-  const observedSince = $derived(history.startedAt === null ? '—' : new Date(history.startedAt * 1000).toLocaleTimeString(i18n.intlLocale, { hour: '2-digit', minute: '2-digit' }))
-  const sessionSince = $derived(new Date(core.analysis.startedAt).toLocaleTimeString(i18n.intlLocale, { hour: '2-digit', minute: '2-digit' }))
-  const domains = $derived(core.analysis.domains.map((row) => ({ ...row, id: row.name })))
-  const proxies = $derived(core.analysis.proxies.map((row) => ({ ...row, id: row.name, name: proxyName(row.name) })))
-  const regions = $derived(overviewRegions(core.analysis, database ? (ip) => database!.lookup(ip) : undefined).map((row) => ({
+  const time = $derived(new Intl.DateTimeFormat(i18n.intlLocale, { hour: '2-digit', minute: '2-digit' }))
+  const observedSince = $derived(history.startedAt === null ? '—' : time.format(history.startedAt * 1000))
+  const session = $derived(core.overview)
+  const sessionSince = $derived(time.format(session.startedAt))
+  const connectionsLive = $derived(core.connectionsOnline && core.connectionsFresh)
+  const downloadSpeed = $derived(core.trafficReady && core.trafficOnline ? speed(core.down) : '—')
+  const uploadSpeed = $derived(core.trafficReady && core.trafficOnline ? speed(core.up) : '—')
+  const proxies = $derived(session.proxies.map(row => ({ ...row, id: row.name, name: proxyName(row.name) })))
+  const lookup = $derived(database ? cachedLookup(database) : undefined)
+  const regions = $derived(overviewRegions(session, lookup).map((row) => ({
     ...row,
     id: row.name,
     name: row.name === 'unknown' ? t('geography.unknown') : countryName(row.name, i18n.intlLocale),
     flag: row.name === 'unknown' ? '' : String.fromCodePoint(...[...row.name].map((letter) => 127397 + letter.charCodeAt(0))),
   })))
   const stats = $derived([
-    { id: 'download', label: t('overview.totalDownload'), value: bytes(core.downTotal), caption: speed(core.down) },
-    { id: 'upload', label: t('overview.totalUpload'), value: bytes(core.upTotal), caption: speed(core.up) },
-    { id: 'traffic', label: t('overview.totalTraffic'), value: bytes(core.downTotal + core.upTotal), caption: t('overview.coreCounters') },
-    { id: 'connections', label: t('overview.connections'), value: count(core.analysis.totals.connections), caption: t('overview.activeCount', { count: core.conns.length }) },
-    { id: 'domains', label: t('overview.domains'), value: count(core.analysis.domains.length), caption: t('overview.thisSession') },
+    { id: 'download', label: t('overview.totalDownload'), value: connectionsLive ? bytes(core.downTotal) : '—', caption: downloadSpeed },
+    { id: 'upload', label: t('overview.totalUpload'), value: connectionsLive ? bytes(core.upTotal) : '—', caption: uploadSpeed },
+    { id: 'traffic', label: t('overview.totalTraffic'), value: connectionsLive ? bytes(core.downTotal + core.upTotal) : '—', caption: t('overview.coreCounters') },
+    { id: 'connections', label: t('overview.connections'), value: count(session.totals.connections), caption: connectionsLive ? t('overview.activeCount', { count: core.conns.length }) : '—' },
+    { id: 'domains', label: t('overview.domains'), value: count(session.domains.length), caption: t('overview.thisSession') },
     { id: 'rules', label: t('overview.rules'), value: rules === null ? '—' : count(rules), caption: rulesError ? t('overview.rulesError') : t('overview.inConfig') },
   ])
 
   async function refreshRules() {
-    const request = ++rulesRequest
+    rulesRequest?.abort()
+    const request = rulesRequest = new AbortController()
     rulesLoading = true
     rulesError = false
     try {
-      const result = await api.rules()
-      if (mounted && request === rulesRequest) rules = result.rules.length
+      const result = await api.rules(core.backend, request.signal)
+      if (!request.signal.aborted) rules = result.rules.length
     } catch {
-      if (mounted && request === rulesRequest) { rules = null; rulesError = true }
+      if (!request.signal.aborted) { rules = null; rulesError = true }
     } finally {
-      if (mounted && request === rulesRequest) rulesLoading = false
+      if (!request.signal.aborted) rulesLoading = false
     }
   }
 
@@ -82,7 +89,7 @@
   onMount(() => {
     mounted = true
     void loadDatabase()
-    return () => { mounted = false; rulesRequest++ }
+    return () => { mounted = false; rulesRequest?.abort() }
   })
 
   $effect(() => {
@@ -99,9 +106,9 @@
     meta={core.configs ? t('overview.meta', { mode: modeLabel[core.configs.mode], host: core.backend.url.replace(/^https?:\/\//, '') }) : undefined}
   >
     {#snippet actions()}
-      <span class="live-state" data-online={core.connectionsOnline}>
-        <span class="led" data-on={core.connectionsOnline} data-state={!core.connectionsOnline ? 'down' : undefined} aria-hidden="true"></span>
-        {core.connectionsOnline ? t('overview.live') : t('status.disconnected')}
+      <span class="live-state" data-online={connectionsLive}>
+        <span class="led" data-on={connectionsLive} data-state={!core.connectionsOnline ? 'down' : undefined} aria-hidden="true"></span>
+        {connectionsLive ? t('overview.live') : core.connectionsOnline ? t('overview.waiting') : t('status.disconnected')}
       </span>
     {/snippet}
   </PageHeader>
@@ -140,19 +147,21 @@
       </div>
       <span class="trend-total">{t('overview.chartTotal')} <strong class="num">{bytes(history.download + history.upload)}</strong></span>
     </div>
-    <div class="chart-container"><TrafficChart height={200} {range} /></div>
+    <div class="chart-container"><TrafficChart height={200} data={history} /></div>
     <div class="trend-footnote">
       <span>{t('overview.observedSince', { time: observedSince })}</span>
-      <span class="current-speed num"><ArrowDown size={12} />{speed(core.down)}<ArrowUp size={12} />{speed(core.up)}</span>
+      <span class="current-speed num"><ArrowDown size={12} />{downloadSpeed}<ArrowUp size={12} />{uploadSpeed}</span>
     </div>
   </section>
 
+  <ServiceChecks />
+
   <div class="rankings-meta">
     <span>{t('overview.sessionSince', { time: sessionSince })}</span>
-    {#if core.analysis.truncated}<a href="#/analysis">{t('overview.limitedStats')}</a>{/if}
+    {#if session.truncated}<a href="#/analysis">{t('overview.limitedStats')}</a>{/if}
   </div>
   <div class="rankings-grid">
-    <OverviewRanking title={t('overview.topDomains')} icon={Globe} rows={domains} href="#/analysis" bars={false} />
+    <OverviewRanking title={t('overview.topDomains')} icon={Globe} rows={session.domains} href="#/analysis" bars={false} />
     <OverviewRanking title={t('overview.topProxies')} icon={Network} rows={proxies} href="#/proxies" />
     <OverviewRanking title={t('overview.topRegions')} icon={Globe} rows={regions} href="#/geography" />
   </div>

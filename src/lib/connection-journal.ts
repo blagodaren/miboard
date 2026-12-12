@@ -70,21 +70,31 @@ export function journalConnection(value: unknown): Connection | null {
   return connection
 }
 
-export function retainJournal(values: readonly unknown[], retention: JournalRetention, now = Date.now()): JournalEntry[] {
-  if (retention === 'off') return []
-  const entries = new Map<string, JournalEntry>()
+function* normalizedEntries(values: readonly unknown[]): Generator<JournalEntry> {
   for (const value of values) {
     if (!value || typeof value !== 'object') continue
     const entry = value as JournalEntry
     const connection = journalConnection(entry.connection)
     if (!connection || ![entry.firstSeenAt, entry.lastSeenAt, entry.closedAt].every(time => Number.isFinite(time) && time > 0)
-      || entry.firstSeenAt > entry.lastSeenAt || entry.lastSeenAt > entry.closedAt || entry.closedAt > now + 60000
-      || entry.closedAt < now - periods[retention]) continue
-    const clean: JournalEntry = { connection, firstSeenAt: entry.firstSeenAt, lastSeenAt: entry.lastSeenAt, closedAt: entry.closedAt, ...(entry.afterGap ? { afterGap: true } : {}) }
-    const key = identity(connection)
-    if ((entries.get(key)?.closedAt ?? 0) <= clean.closedAt) entries.set(key, clean)
+      || entry.firstSeenAt > entry.lastSeenAt || entry.lastSeenAt > entry.closedAt) continue
+    yield { connection, firstSeenAt: entry.firstSeenAt, lastSeenAt: entry.lastSeenAt, closedAt: entry.closedAt, ...(entry.afterGap ? { afterGap: true } : {}) }
+  }
+}
+
+// Stored data passes through normalizedEntries. JournalTracker already copies and sanitizes live rows.
+function recentEntries(values: Iterable<JournalEntry>, retention: JournalRetention, now: number): JournalEntry[] {
+  if (retention === 'off') return []
+  const entries = new Map<string, JournalEntry>()
+  for (const entry of values) {
+    if (entry.closedAt > now + 60000 || entry.closedAt < now - periods[retention]) continue
+    const key = identity(entry.connection)
+    if ((entries.get(key)?.closedAt ?? 0) <= entry.closedAt) entries.set(key, entry)
   }
   return [...entries.values()].sort((a, b) => b.closedAt - a.closedAt || b.lastSeenAt - a.lastSeenAt).slice(0, JOURNAL_LIMIT)
+}
+
+export function retainJournal(values: readonly unknown[], retention: JournalRetention, now = Date.now()): JournalEntry[] {
+  return recentEntries(normalizedEntries(values), retention, now)
 }
 
 function journalReset(value: unknown): JournalReset | undefined {
@@ -314,17 +324,20 @@ export class ConnectionJournal {
   observe(connections: readonly Connection[], now = this.#clock()) {
     if (!this.backendUrl || this.retention === 'off') return
     const ended = this.#tracker.observe(connections, now)
-    const entries = retainJournal([...this.entries, ...ended], this.retention, now)
-    if (!ended.length && entries.length === this.entries.length) return
-    this.entries = entries
+    if (!ended.length) return this.prune(now)
+    this.entries = recentEntries([...this.entries, ...ended], this.retention, now)
     this.#changed()
     this.#schedule()
   }
 
   pause(reset = false) { this.#tracker.pause(reset) }
   prune(now = this.#clock()) {
-    const entries = retainJournal(this.entries, this.retention, now)
-    if (entries.length !== this.entries.length) { this.entries = entries; this.#changed(); this.#schedule() }
+    // Entries are newest first. Check both ends in case the system clock moved backwards.
+    if (!this.entries.length || (this.retention !== 'off' && this.entries[0].closedAt <= now + 60000
+      && this.entries.at(-1)!.closedAt >= now - periods[this.retention])) return
+    this.entries = recentEntries(this.entries, this.retention, now)
+    this.#changed()
+    this.#schedule()
   }
   setRetention(retention: JournalRetention) {
     if (!validJournalRetention(retention) || !this.backendUrl) return

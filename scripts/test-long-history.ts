@@ -36,6 +36,32 @@ test('hour boundary shares time and bytes without rounding loss', () => {
   assert.deepEqual(rows.map(row => row.up), [1, 2])
   assert.deepEqual(rows.map(row => row.observedMs), [1000, 1000])
 })
+test('idle connections cannot fill the hourly device and domain slots ahead of an active one', () => {
+  const tracker = new HistoryAccumulator()
+  const frame = Array.from({ length: HISTORY_ENTITIES }, (_, i) => {
+    const item = conn(0, 0, String(i), `site${i}.example`)
+    item.metadata.sourceIP = `192.168.1.${i + 1}`
+    return item
+  })
+  tracker.observe(frame, now)
+  const idle = tracker.observe(frame, now + 1000)[0]
+  assert.equal(idle.observedMs, 1000)
+  assert.deepEqual(idle.domains, [])
+  assert.deepEqual(idle.devices, [])
+
+  const active = frame.at(-1)!
+  active.download = 1_000_000
+  const delta = tracker.observe(frame, now + 2000)[0]
+  // Existing browsers may still have the zero-traffic rows of an earlier version.
+  const previous = emptyHistoryBucket(delta.hour)
+  previous.domains = frame.slice(0, -1).map(item => ({ name: item.metadata.host, down: 0, up: 0 }))
+  const merged = mergeHistoryBucket(previous, delta)
+  assert.deepEqual(merged.domains, [{ name: active.metadata.host, down: 1_000_000, up: 0 }])
+  assert.deepEqual(merged.devices, [{ name: active.metadata.sourceIP, down: 1_000_000, up: 0 }])
+  assert.equal(previous.domains.length, HISTORY_ENTITIES - 1)
+  active.upload = 123
+  assert.deepEqual(tracker.observe(frame, now + 3000)[0].domains, [{ name: active.metadata.host, down: 0, up: 123 }])
+})
 test('entity and byte limits retain totals, including hostile long Unicode names', () => {
   const tracker = new HistoryAccumulator()
   const list = Array.from({ length: 1000 }, (_, i) => conn(0, 0, String(i), `${i}${'😀'.repeat(200)}`))

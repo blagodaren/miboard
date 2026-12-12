@@ -9,24 +9,19 @@ const KEY_BACKEND = 'miboard.backend'
 const KEY_SECRETS = 'miboard.secrets'
 const KEY_BACKENDS = 'miboard.backends'
 
-function read<T>(key: string, fallback: T): T {
+type ProfileSnapshot = ReadonlyMap<string, string | null>
+
+function read(key: string, snapshot?: ProfileSnapshot): unknown {
   try {
-    const raw = localStorage.getItem(key)
-    return raw ? (JSON.parse(raw) as T) : fallback
+    const raw = snapshot ? snapshot.get(key) : localStorage.getItem(key)
+    return raw ? JSON.parse(raw) : null
   } catch {
-    return fallback
+    return null
   }
 }
 function write(key: string, value: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(value))
-  } catch {
-    /* приватный режим — живём без памяти */
-  }
-}
-function remove(key: string) {
-  try {
-    localStorage.removeItem(key)
   } catch {
     /* приватный режим — живём без памяти */
   }
@@ -81,8 +76,8 @@ function storedBackend(value: unknown): Backend | null {
   return { url, secret: value.secret, ...(name ? { name } : {}) }
 }
 
-function storedSecrets(): Record<string, string> {
-  const value = read<unknown>(KEY_SECRETS, null)
+function storedSecrets(snapshot?: ProfileSnapshot): Record<string, string> {
+  const value = read(KEY_SECRETS, snapshot)
   if (!record(value)) return {}
   const entries: [string, string][] = []
   for (const [url, secret] of Object.entries(value)) {
@@ -98,11 +93,11 @@ function backendId(url: string): string {
   return 'backend-' + btoa(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
-function storedProfiles(stored: unknown): SavedBackend[] {
+function storedProfiles(stored: unknown, snapshot?: ProfileSnapshot): SavedBackend[] {
   // После миграции список авторитетный: старые keys не возвращают удалённые профили.
   const candidates = Array.isArray(stored)
     ? stored
-    : [read<unknown>(KEY_BACKEND, null), ...Object.entries(storedSecrets()).map(([url, secret]) => ({ url, secret }))]
+    : [read(KEY_BACKEND, snapshot), ...Object.entries(storedSecrets(snapshot)).map(([url, secret]) => ({ url, secret }))]
   const unique = new Map<string, SavedBackend>()
   for (const candidate of candidates) {
     const b = storedBackend(candidate)
@@ -112,7 +107,7 @@ function storedProfiles(stored: unknown): SavedBackend[] {
 }
 
 export function savedBackends(): SavedBackend[] {
-  const stored = read<unknown>(KEY_BACKENDS, null)
+  const stored = read(KEY_BACKENDS)
   const profiles = storedProfiles(stored)
   if (JSON.stringify(stored) !== JSON.stringify(profiles)) write(KEY_BACKENDS, profiles)
   return profiles
@@ -173,7 +168,7 @@ export function initialBackend(): Backend | null {
   const p = urlParams()
   const profiles = savedBackends()
   const secrets = storedSecrets()
-  const saved = storedBackend(read<unknown>(KEY_BACKEND, null))
+  const saved = storedBackend(read(KEY_BACKEND))
   const forUrl = (url: string, secret: string | null): Backend => {
     url = storedBackend({ url, secret: '' })?.url ?? url
     const profile = profiles.find((b) => b.url === url)
@@ -215,15 +210,21 @@ export function initialBackend(): Backend | null {
 export function saveBackend(b: Backend) {
   const clean = storedBackend(b)
   if (!clean) return
-  const profiles = savedBackends()
-  const previous = profiles.find((profile) => profile.url === clean.url)
-  if (b.name === undefined && previous?.name) clean.name = previous.name
-  const saved: SavedBackend = { ...clean, id: backendId(clean.url) }
-  write(KEY_BACKENDS, [saved, ...profiles.filter((profile) => profile.url !== clean.url)])
-  write(KEY_BACKEND, clean)
-  const secrets = storedSecrets()
-  secrets[clean.url] = clean.secret
-  write(KEY_SECRETS, secrets)
+  try {
+    const { originals, profiles, secrets } = profileStorageSnapshot()
+    const previous = profiles.find((profile) => profile.url === clean.url)
+    if (b.name === undefined && previous?.name) clean.name = previous.name
+    const saved: SavedBackend = { ...clean, id: backendId(clean.url) }
+    secrets[clean.url] = clean.secret
+    writeProfileStorage([
+      [KEY_BACKENDS, [saved, ...profiles.filter((profile) => profile.url !== clean.url)]],
+      [KEY_BACKEND, clean],
+      [KEY_SECRETS, secrets],
+    ], originals)
+  } catch (error) {
+    // Успешное подключение остаётся в памяти, даже если браузер запретил запись.
+    if (!(error instanceof BackendProfileError)) throw error
+  }
 }
 
 export class BackendProfileError extends Error {
@@ -233,21 +234,27 @@ export class BackendProfileError extends Error {
   }
 }
 
-function profileStorageSnapshot(): Map<string, string | null> {
+function profileStorageSnapshot() {
   const originals = new Map<string, string | null>()
   try {
     for (const key of [KEY_BACKENDS, KEY_SECRETS, KEY_BACKEND]) originals.set(key, localStorage.getItem(key))
   } catch {
     throw new BackendProfileError('storage')
   }
-  return originals
+  return {
+    originals,
+    profiles: storedProfiles(read(KEY_BACKENDS, originals), originals),
+    secrets: storedSecrets(originals),
+    last: storedBackend(read(KEY_BACKEND, originals)),
+  }
 }
 
-function writeProfileStorage(changes: [string, unknown][], originals: Map<string, string | null>) {
+function writeProfileStorage(changes: [string, unknown][], originals: ProfileSnapshot) {
   const written: string[] = []
   try {
     for (const [key, value] of changes) {
-      localStorage.setItem(key, JSON.stringify(value))
+      if (value === null) localStorage.removeItem(key)
+      else localStorage.setItem(key, JSON.stringify(value))
       written.push(key)
     }
   } catch {
@@ -268,11 +275,9 @@ function writeProfileStorage(changes: [string, unknown][], originals: Map<string
 export function createSavedBackend(b: Backend): SavedBackend {
   const clean = storedBackend(b)
   if (!clean || (b.name !== undefined && typeof b.name !== 'string')) throw new BackendProfileError('invalid')
-  const originals = profileStorageSnapshot()
-  const profiles = storedProfiles(read<unknown>(KEY_BACKENDS, null))
+  const { originals, profiles, secrets } = profileStorageSnapshot()
   if (profiles.some((profile) => profile.url === clean.url)) throw new BackendProfileError('duplicate')
   const created: SavedBackend = { ...clean, id: backendId(clean.url) }
-  const secrets = storedSecrets()
   secrets[clean.url] = clean.secret
   writeProfileStorage([[KEY_BACKENDS, [created, ...profiles]], [KEY_SECRETS, secrets]], originals)
   return created
@@ -282,10 +287,8 @@ export function createSavedBackend(b: Backend): SavedBackend {
 export function updateSavedBackend(id: string, b: Backend): SavedBackend {
   const clean = storedBackend(b)
   if (!clean || (b.name !== undefined && typeof b.name !== 'string')) throw new BackendProfileError('invalid')
-  const originals = profileStorageSnapshot()
-
   // Валидация идёт без savedBackends(): отклонённая правка не запускает запись миграции.
-  const profiles = storedProfiles(read<unknown>(KEY_BACKENDS, null))
+  const { originals, profiles, secrets, last } = profileStorageSnapshot()
   const index = profiles.findIndex((profile) => profile.id === id)
   if (index === -1) throw new BackendProfileError('missing')
   const previous = profiles[index]
@@ -293,26 +296,24 @@ export function updateSavedBackend(id: string, b: Backend): SavedBackend {
   if (b.name === undefined && previous.name) clean.name = previous.name
   const updated: SavedBackend = { ...clean, id: backendId(clean.url) }
   profiles[index] = updated
-  const secrets = storedSecrets()
   delete secrets[previous.url]
   secrets[clean.url] = clean.secret
-  const last = storedBackend(read<unknown>(KEY_BACKEND, null))
   const changes: [string, unknown][] = [[KEY_BACKENDS, profiles], [KEY_SECRETS, secrets]]
   if (last?.url === previous.url) changes.push([KEY_BACKEND, clean])
   writeProfileStorage(changes, originals)
   return updated
 }
 
-export function removeSavedBackend(id: string) {
-  const profiles = savedBackends()
+export function removeSavedBackend(id: string): SavedBackend[] {
+  const { originals, profiles, secrets, last } = profileStorageSnapshot()
   const target = profiles.find((profile) => profile.id === id)
-  if (!target) return
-  write(KEY_BACKENDS, profiles.filter((profile) => profile.id !== id))
-  const secrets = storedSecrets()
+  if (!target) return profiles
+  const remaining = profiles.filter((profile) => profile.id !== id)
   delete secrets[target.url]
-  write(KEY_SECRETS, secrets)
-  const last = storedBackend(read<unknown>(KEY_BACKEND, null))
-  if (last?.url === target.url) remove(KEY_BACKEND)
+  const changes: [string, unknown][] = [[KEY_BACKENDS, remaining], [KEY_SECRETS, secrets]]
+  if (last?.url === target.url) changes.push([KEY_BACKEND, null])
+  writeProfileStorage(changes, originals)
+  return remaining
 }
 
 export class ApiError extends Error {
@@ -347,7 +348,10 @@ function mayBeMixedContent(url: URL): boolean {
 
 export async function request<T = unknown>(
   path: string,
-  init: { method?: string; body?: unknown; query?: Record<string, string | number>; timeout?: number; signal?: AbortSignal } = {},
+  init: {
+    method?: string; body?: unknown; query?: Record<string, string | number>; timeout?: number; signal?: AbortSignal
+    validate?: (value: unknown) => boolean
+  } = {},
   b: Backend = current,
 ): Promise<T> {
   const url = new URL(b.url + path)
@@ -385,14 +389,18 @@ export async function request<T = unknown>(
       }
       throw new ApiError(res.status, msg || `HTTP ${res.status}`)
     }
-    if (res.status === 204) return undefined as T
-    const text = await res.text()
+    const text = res.status === 204 ? '' : await res.text()
     ctrl.signal.throwIfAborted()
+    let value: unknown
     try {
-      return (text ? JSON.parse(text) : undefined) as T
+      value = text ? JSON.parse(text) : undefined
     } catch {
       throw new ApiError(res.status, t('error.invalidJson'), 'error.invalidJson')
     }
+    if (init.validate && !init.validate(value)) {
+      throw new ApiError(res.status, t('coreManagement.invalidResponse'), 'coreManagement.invalidResponse')
+    }
+    return value as T
   } catch (error) {
     if (ctrl.signal.aborted && !timedOut) throw ctrl.signal.reason
     if (error instanceof ApiError) throw error
@@ -751,7 +759,10 @@ export type DnsResponse = {
 // ——— эндпоинты ———
 
 export const api = {
-  version: (b?: Backend) => request<Version>('/version', { timeout: 5000 }, b),
+  version: (b?: Backend) => request<Version>('/version', {
+    timeout: 5000,
+    validate: value => record(value) && typeof value.version === 'string' && !!value.version.trim(),
+  }, b),
   dnsQuery: (name: string, type: string, b?: Backend, signal?: AbortSignal) =>
     request<DnsResponse>('/dns/query', { query: { name, type }, timeout: 5000, signal }, b),
   configs: (b?: Backend, signal?: AbortSignal) => request<Configs>('/configs', { signal }, b),
